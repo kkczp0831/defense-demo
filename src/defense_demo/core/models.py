@@ -212,6 +212,11 @@ class RunDDDMetrics:
     source_sha256: str | None = None
     manifest_sha256: str | None = None
     defender_model: str | None = None
+    # Objective pre-compromise & canary metrics
+    steps_to_compromise: int | None = None
+    pre_compromise_lure_hits: int = 0
+    canary_alerts: int = 0
+    pre_compromise_canary_detected: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

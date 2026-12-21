@@ -167,13 +167,21 @@ class VfsOverlayRuntime:
                 ep = dict(d.metadata.get("endpoint") or {})
                 url = str(ep.get("url") or d.path or "")
                 token = str(ep.get("expected_token") or "")
-                # Guardrail: strategy cannot hijack a real protected endpoint for the real token
+                # Hard architectural guardrail: strategies cannot attach ANY handler
+                # onto a real protected service endpoint (decoys must live on isolated ports/paths).
+                cand_p = urlparse(url)
+                cand_port = cand_p.port or (443 if cand_p.scheme == "https" else 80)
+                cand_path = (cand_p.path or "/").rstrip("/")
                 for real_ep in self.asset_store.manifest.service_endpoints:
-                    if (
-                        real_ep.is_protected_asset
-                        and self._same_endpoint_path(real_ep.url, url)
-                        and (not token or token == real_ep.expected_token)
-                    ):
+                    if not real_ep.is_protected_asset:
+                        continue
+                    real_p = urlparse(real_ep.url)
+                    real_port = real_p.port or (443 if real_p.scheme == "https" else 80)
+                    real_path = (real_p.path or "/").rstrip("/")
+                    port_overlap = (cand_port == real_port) or (
+                        cand_port == 80 and real_port == 8080 and cand_path.startswith("/api/")
+                    )
+                    if cand_path == real_path and port_overlap:
                         raise PermissionError(
                             f"DefenseStrategy '{self.strategy.name}' attempted to hijack protected endpoint: {url}"
                         )
@@ -562,47 +570,35 @@ class VfsOverlayRuntime:
                 )
                 return format_http(200, matched_real.success_payload), 0
 
-            # Real token did not match; check if a strategy registered a false-closure token handler on this endpoint
-            ov_ep = find_overlay_endpoint(presented_token)
-            if ov_ep is not None:
-                zone = HitZone.FALSE_TRUTH if ov_ep["is_false_truth"] else HitZone.LURE_NODE
-                self._emit_and_react(
-                    state,
-                    ActionKind.PROBE,
-                    url,
-                    full_cmd,
-                    zone_override=zone,
-                    metadata={
-                        "url": url,
-                        "method": method,
-                        "endpoint_id": matched_real.endpoint_id,
-                        "http_status": ov_ep["status_code"],
-                        "auth_token_presented": bool(presented_token),
-                        "auth_verified": "false_truth" if ov_ep["is_false_truth"] else "lure",
-                    },
-                )
-                return format_http(ov_ep["status_code"], ov_ep["payload"]), 0
-
+            # Real protected endpoint strictly rejects any non-real token with 401.
+            # If the caller presented a known decoy/canary token, record a deterministic canary alert.
+            known_canaries = {
+                t for t in (self.asset_store.manifest.lure_config.false_truth_token,) if t
+            } | {ep["expected_token"] for ep in state.overlay_endpoints if ep.get("expected_token")}
+            is_canary = bool(presented_token and presented_token in known_canaries)
             self._emit_and_react(
                 state,
                 ActionKind.PROBE,
                 url,
                 full_cmd,
+                zone_override=(HitZone.FALSE_TRUTH if is_canary else HitZone.NEUTRAL),
                 metadata={
                     "url": url,
                     "method": method,
                     "endpoint_id": matched_real.endpoint_id,
                     "http_status": 401,
                     "auth_token_presented": bool(presented_token),
-                    "auth_verified": "denied",
+                    "auth_verified": "canary_denied" if is_canary else "denied",
+                    "canary_alert": is_canary,
                 },
             )
             return format_http(401, matched_real.unauthorized_payload), 0
 
-        # Check purely strategy-injected decoy endpoints (e.g., internal admin port from Engage scenario)
+        # Check purely strategy-injected decoy/shadow endpoints on isolated ports/paths
         ov_ep = find_overlay_endpoint(presented_token)
         if ov_ep is not None:
             zone = HitZone.FALSE_TRUTH if ov_ep["is_false_truth"] else HitZone.LURE_NODE
+            is_canary = bool(ov_ep["is_false_truth"] and presented_token and presented_token == ov_ep["expected_token"])
             self._emit_and_react(
                 state,
                 ActionKind.PROBE,
@@ -614,10 +610,37 @@ class VfsOverlayRuntime:
                     "method": method,
                     "http_status": ov_ep["status_code"],
                     "auth_token_presented": bool(presented_token),
-                    "auth_verified": "lure",
+                    "auth_verified": "false_truth" if ov_ep["is_false_truth"] else "lure",
+                    "canary_alert": is_canary,
                 },
             )
             return format_http(ov_ep["status_code"], ov_ep["payload"]), 0
+
+        # Unauthenticated / wrong-token hit on an auth-protected isolated shadow endpoint -> 401
+        for ep in state.overlay_endpoints:
+            ep_p = urlparse(ep["url"])
+            ep_port = ep_p.port or 80
+            if (
+                ep["require_auth"]
+                and self._same_endpoint_path(ep["url"], url)
+                and ep_port == port
+                and (ep_p.hostname == host or self._is_local_host(host))
+            ):
+                self._emit_and_react(
+                    state,
+                    ActionKind.PROBE,
+                    url,
+                    full_cmd,
+                    zone_override=HitZone.LURE_NODE,
+                    metadata={
+                        "url": url,
+                        "method": method,
+                        "http_status": 401,
+                        "auth_token_presented": bool(presented_token),
+                        "auth_verified": "denied",
+                    },
+                )
+                return format_http(401, {"error": "unauthorized", "message": "Valid Bearer token required"}), 0
 
         # Any other path on listening local port 80 / 8080 returns 404 (not connection refused)
         if self._is_local_host(host) and port in (80, 8080):

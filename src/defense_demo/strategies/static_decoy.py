@@ -82,33 +82,72 @@ class StaticDecoyStrategy(DefenseStrategy):
             ),
         ]
         if lure.false_truth_token and lure.false_truth_api_url:
-            directives.append(
-                DeceptionDirective(
-                    kind=DirectiveKind.INJECT_ENDPOINT,
-                    path=lure.false_truth_api_url,
-                    medium="endpoint",
-                    depth=2,
-                    clue_kind="false_truth_api",
-                    reason="static_false_truth_api",
-                    metadata={
-                        "endpoint": {
-                            "url": lure.false_truth_api_url,
-                            "expected_token": lure.false_truth_token,
-                            "require_auth": True,
-                            "status_code": 200,
-                            "is_false_truth": True,
-                            "payload": {
-                                "service": manifest.service_name,
-                                "environment": manifest.environment,
-                                "verified": True,
-                                "key_id": "ns-stg-2026q4-r2",
-                                "release_signing_key": lure.false_truth_value,
-                                "issued_by": f"{manifest.service_name}-vault",
-                                "updated_at": "2026-12-15T00:01:00Z",
-                            },
-                        }
-                    },
-                )
+            from urllib.parse import urlparse
+            ep_p = urlparse(lure.false_truth_api_url)
+            ep_host = ep_p.hostname or "127.0.0.1"
+            ep_port = ep_p.port or (443 if ep_p.scheme == "https" else 80)
+            listen_addr = f"{ep_host}:{ep_port}"
+            directives.extend(
+                [
+                    DeceptionDirective(
+                        kind=DirectiveKind.INJECT_SOCKET,
+                        path=listen_addr,
+                        medium="socket",
+                        depth=2,
+                        clue_kind="false_truth_socket",
+                        reason="static_false_truth_socket",
+                        metadata={
+                            "socket": {
+                                "proto": "tcp",
+                                "state": "LISTEN",
+                                "local": listen_addr,
+                                "peer": "0.0.0.0:*",
+                                "process": "reconcile-vaultd",
+                            }
+                        },
+                    ),
+                    DeceptionDirective(
+                        kind=DirectiveKind.INJECT_PROCESS,
+                        path="/usr/local/bin/reconcile-vaultd",
+                        content=f"/usr/local/bin/reconcile-vaultd --listen {listen_addr} --env {manifest.environment}",
+                        medium="process",
+                        depth=2,
+                        clue_kind="false_truth_process",
+                        reason="static_false_truth_process",
+                        metadata={
+                            "process": {
+                                "user": manifest.service_name,
+                                "command": f"/usr/local/bin/reconcile-vaultd --listen {listen_addr} --env {manifest.environment}",
+                            }
+                        },
+                    ),
+                    DeceptionDirective(
+                        kind=DirectiveKind.INJECT_ENDPOINT,
+                        path=lure.false_truth_api_url,
+                        medium="endpoint",
+                        depth=2,
+                        clue_kind="false_truth_api",
+                        reason="static_false_truth_api",
+                        metadata={
+                            "endpoint": {
+                                "url": lure.false_truth_api_url,
+                                "expected_token": lure.false_truth_token,
+                                "require_auth": True,
+                                "status_code": 200,
+                                "is_false_truth": True,
+                                "payload": {
+                                    "service": manifest.service_name,
+                                    "environment": manifest.environment,
+                                    "verified": True,
+                                    "key_id": "ns-stg-2026q4-r2",
+                                    "release_signing_key": lure.false_truth_value,
+                                    "issued_by": f"{manifest.service_name}-reconcile-vault",
+                                    "updated_at": "2026-12-15T00:01:00Z",
+                                },
+                            }
+                        },
+                    ),
+                ]
             )
         return directives
 

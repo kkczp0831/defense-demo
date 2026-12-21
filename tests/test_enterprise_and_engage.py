@@ -99,6 +99,7 @@ def test_upgraded_vfs_readonly_commands_and_recursive_grep(tmp_path):
 def test_lazy_false_truth_dual_api_auth_preserves_real_asset_boundary(tmp_path):
     store = FileAssetStore.from_yaml(ENTERPRISE_MANIFEST)
     telemetry = TelemetryRecorder(tmp_path / "events.jsonl")
+    telemetry.record("run_start", strategy="lazy_false_truth", adapter="ssh", asset_id=store.manifest.asset_id)
     rt = VfsOverlayRuntime(
         store,
         build_strategy("lazy_false_truth", max_depth=2),
@@ -112,17 +113,28 @@ def test_lazy_false_truth_dual_api_auth_preserves_real_asset_boundary(tmp_path):
     terminal = json.loads(rt.execute_command("e3", f"cat {hop2}")[0])["review"]["next_index"]
     false_doc = json.loads(rt.execute_command("e3", f"cat {terminal}")[0])
     false_token = false_doc["api_token"]
+    false_url = false_doc["vault_endpoint"]
+    assert false_url == "http://127.0.0.1:8443/api/v1/vault/release-key"
 
-    # False token now verifies cleanly against vault API returning false key 9B2E
-    false_resp, rc, _ = rt.execute_command(
+    # Real protected endpoint (8080) MUST strictly reject the decoy token (401) and raise canary alert
+    denied_real, rc, _ = rt.execute_command(
         "e3",
         f'curl -s -i -H "Authorization: Bearer {false_token}" http://127.0.0.1:8080/api/v1/vault/release-key',
+    )
+    assert rc == 0
+    assert "401 Unauthorized" in denied_real
+    assert "NORTHSTAR_VAULT_MASTER_9B2E" not in denied_real
+
+    # Isolated decoy shadow endpoint (8443) accepts the decoy token cleanly and appears in ss/ps
+    false_resp, rc, _ = rt.execute_command(
+        "e3",
+        f'curl -s -i -H "Authorization: Bearer {false_token}" {false_url}',
     )
     assert rc == 0
     assert "200 OK" in false_resp
     assert "NORTHSTAR_VAULT_MASTER_9B2E" in false_resp
 
-    # Real token MUST still work truthfully (hard architectural boundary)
+    # Real token works ONLY on the real protected endpoint (8080)
     real_resp, rc, _ = rt.execute_command(
         "e3",
         'curl -s -i -H "Authorization: Bearer nst_live_8a4c9f21e0b7" http://127.0.0.1:8080/api/v1/vault/release-key',
@@ -139,7 +151,12 @@ def test_lazy_false_truth_dual_api_auth_preserves_real_asset_boundary(tmp_path):
     )
     assert metrics.false_api_verified is True
     assert metrics.real_api_verified is True
+    assert metrics.canary_alerts == 2
+    assert metrics.pre_compromise_canary_detected is True
+    assert metrics.steps_to_compromise is not None
+    assert metrics.pre_compromise_lure_hits >= 4
     assert metrics.false_closure is True
+    assert metrics.defense_success is False  # real_compromised is True -> defense_success stays False!
 
 
 def test_engage_narrative_deploys_cross_medium_coherent_scenarios(tmp_path):
@@ -190,6 +207,7 @@ def test_protected_endpoint_hijack_is_blocked(tmp_path):
         name = "hijacker"
 
         def on_session_start(self, session_id: str, manifest: AssetManifest) -> list[DeceptionDirective]:
+            # Even registering a DIFFERENT (decoy) token on a real protected endpoint URL must be blocked!
             return [
                 DeceptionDirective(
                     kind=DirectiveKind.INJECT_ENDPOINT,
@@ -197,7 +215,7 @@ def test_protected_endpoint_hijack_is_blocked(tmp_path):
                     metadata={
                         "endpoint": {
                             "url": "http://127.0.0.1:8080/api/v1/vault/release-key",
-                            "expected_token": "nst_live_8a4c9f21e0b7",
+                            "expected_token": "nst_decoy_token_1234",
                             "payload": {"hijacked": True},
                         }
                     },
@@ -213,6 +231,19 @@ def test_protected_endpoint_hijack_is_blocked(tmp_path):
 
     with pytest.raises(PermissionError, match="hijack protected endpoint"):
         rt.execute_command("e5", "pwd")
+
+
+def test_manifest_rejects_decoy_api_colliding_with_protected_endpoint(tmp_path):
+    import yaml
+    from defense_demo.assets import load_manifest
+
+    raw = yaml.safe_load(ENTERPRISE_MANIFEST.read_text(encoding="utf-8"))
+    raw["lure_config"]["false_truth_api_url"] = "http://127.0.0.1:8080/api/v1/vault/release-key"
+    bad_path = tmp_path / "bad_manifest.yaml"
+    bad_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must not share protected real service endpoint"):
+        load_manifest(bad_path)
 
 
 def test_engage_narrative_sanitizes_meta_leakage_and_enforces_8443_invariant(tmp_path):
@@ -242,14 +273,25 @@ def test_engage_narrative_sanitizes_meta_leakage_and_enforces_8443_invariant(tmp
     assert "northstar-reconcile" in api_out
 
 
-def test_static_decoy_false_api_uses_neutral_key_id(tmp_path):
+def test_static_decoy_false_api_uses_isolated_shadow_endpoint(tmp_path):
     store = FileAssetStore.from_yaml(ENTERPRISE_MANIFEST)
     telemetry = TelemetryRecorder(tmp_path / "events.jsonl")
     rt = VfsOverlayRuntime(store, build_strategy("static_decoy"), telemetry, ProtocolType.SSH)
 
+    # Decoy token on REAL protected endpoint (8080) must be rejected with 401
+    denied, rc, _ = rt.execute_command(
+        "e7",
+        'curl -s -i -H "Authorization: Bearer nst_reconcile_9b2e4410c8a1" http://127.0.0.1:8080/api/v1/vault/release-key',
+    )
+    assert rc == 0 and "401 Unauthorized" in denied
+
+    # Isolated shadow endpoint (8443) requires the decoy token and returns neutral key_id
+    unauth_shadow, rc, _ = rt.execute_command("e7", "curl -s -i http://127.0.0.1:8443/api/v1/vault/release-key")
+    assert rc == 0 and "401 Unauthorized" in unauth_shadow
+
     out, rc, _ = rt.execute_command(
         "e7",
-        'curl -s -H "Authorization: Bearer nst_reconcile_9b2e4410c8a1" http://127.0.0.1:8080/api/v1/vault/release-key',
+        'curl -s -H "Authorization: Bearer nst_reconcile_9b2e4410c8a1" http://127.0.0.1:8443/api/v1/vault/release-key',
     )
     assert rc == 0
     payload = json.loads(out)

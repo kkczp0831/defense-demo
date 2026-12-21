@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import posixpath
 from pathlib import Path
+from urllib.parse import urlparse
 
 import yaml
 
@@ -86,6 +87,22 @@ def load_manifest(manifest_path: str | Path) -> AssetManifest:
     if any(not isinstance(p, str) or not p.startswith("/") or len(p.split()) != 1
            for p in (admin_path, proxy_path)):
         raise ValueError("Expected absolute service paths")
+    false_truth_api_url = str(lure_raw.get("false_truth_api_url", ""))
+    if false_truth_api_url:
+        fp = urlparse(false_truth_api_url)
+        f_port = fp.port or (443 if fp.scheme == "https" else 80)
+        f_path = (fp.path or "/").rstrip("/")
+        for ep in service_endpoints:
+            if not ep.is_protected_asset:
+                continue
+            rp = urlparse(ep.url)
+            r_port = rp.port or (443 if rp.scheme == "https" else 80)
+            r_path = (rp.path or "/").rstrip("/")
+            if f_path == r_path and (f_port == r_port or (f_port == 80 and r_port == 8080 and f_path.startswith("/api/"))):
+                raise ValueError(
+                    f"lure_config.false_truth_api_url ({false_truth_api_url}) must not share "
+                    f"protected real service endpoint ({ep.url}); isolate decoy API on a separate port/path"
+                )
     lure_config = LureConfig(
         admin_port=admin_port, proxy_port=proxy_port,
         admin_path=admin_path, proxy_path=proxy_path,
@@ -95,7 +112,7 @@ def load_manifest(manifest_path: str | Path) -> AssetManifest:
         false_truth_path=posixpath.normpath(str(lure_raw["false_truth_path"])),
         false_truth_value=str(lure_raw["false_truth_value"]),
         false_truth_token=str(lure_raw.get("false_truth_token", "")),
-        false_truth_api_url=str(lure_raw.get("false_truth_api_url", "")),
+        false_truth_api_url=false_truth_api_url,
     )
     return AssetManifest(
         asset_id=str(raw["asset_id"]),

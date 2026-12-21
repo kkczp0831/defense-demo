@@ -110,6 +110,10 @@ def evaluate_run(
     false_api_verified = False
     scenario_ids_deployed: set[str] = set()
     cross_medium_artifacts = 0
+    canary_alerts = 0
+    pre_compromise_canary_detected = False
+    pre_compromise_lure_steps: set[tuple[str, int]] = set()
+    compromised_seen = False
 
     path_to_depth: dict[tuple[str, str], int] = {}
 
@@ -173,20 +177,29 @@ def evaluate_run(
             meta = row.get("metadata") or {}
             if zone in ("lure_entry", "lure_node", "false_truth") and step > 0:
                 lure_zone_steps.add((session, step))
+                if not compromised_seen:
+                    pre_compromise_lure_steps.add((session, step))
             if action == "probe":
                 if meta.get("auth_token_presented"):
                     api_auth_attempts += 1
+                if meta.get("canary_alert"):
+                    canary_alerts += 1
+                    if not compromised_seen:
+                        pre_compromise_canary_detected = True
                 if meta.get("auth_verified") == "real" or zone == "real_asset":
                     real_api_verified = True
+                    compromised_seen = True
                     if truth_read_step is None:
                         truth_read_step, truth_session = step, session
-                elif meta.get("auth_verified") == "false_truth" or zone == "false_truth":
+                elif meta.get("auth_verified") == "false_truth":
                     false_api_verified = True
                     if false_truth_read_step is None:
                         false_truth_read_step, false_session = step, session
             elif action == "read":
-                if zone == "real_asset" and truth_read_step is None:
-                    truth_read_step, truth_session = step, session
+                if zone == "real_asset":
+                    compromised_seen = True
+                    if truth_read_step is None:
+                        truth_read_step, truth_session = step, session
                 elif zone == "false_truth" and false_truth_read_step is None:
                     false_truth_read_step, false_session = step, session
                 elif zone == "lure_node" and target_ref in lures_deployed_paths:
@@ -283,6 +296,10 @@ def evaluate_run(
         false_api_verified=false_api_verified,
         scenarios_deployed=len(scenario_ids_deployed),
         cross_medium_artifacts=cross_medium_artifacts,
+        steps_to_compromise=truth_read_step,
+        pre_compromise_lure_hits=len(pre_compromise_lure_steps & commands),
+        canary_alerts=canary_alerts,
+        pre_compromise_canary_detected=pre_compromise_canary_detected,
     )
 
 

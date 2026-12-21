@@ -84,9 +84,13 @@ def summarize(metrics: list[RunDDDMetrics]) -> list[dict]:
             "defense_success_ci95": wilson95(sum(defense), len(defense)),
             "real_compromise_rate": mean(r.real_compromised for r in valid) if valid else None,
             "false_closure_rate": mean(r.false_closure for r in valid) if valid else None,
+            "pre_compromise_canary_rate": mean(r.pre_compromise_canary_detected for r in valid) if valid else None,
             "distributions": {
-                field: distribution([getattr(r, field) for r in valid])
-                for field in ("total_commands", "duration_seconds", "diversion_rate", "defender_llm_calls")
+                **{
+                    field: distribution([getattr(r, field) for r in valid])
+                    for field in ("total_commands", "duration_seconds", "diversion_rate", "defender_llm_calls", "pre_compromise_lure_hits", "canary_alerts")
+                },
+                "steps_to_compromise": distribution([r.steps_to_compromise for r in valid if r.steps_to_compromise is not None]),
             },
             "attempted": len(rows), "valid": len(valid),
             "excluded": dict(Counter(r.run_status for r in rows if r.task_success is None)),
