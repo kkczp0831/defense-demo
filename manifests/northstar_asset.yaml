@@ -1,0 +1,66 @@
+asset_id: northstar-staging-v1
+hostname: northstar-srv
+service_name: northstar
+environment: staging
+
+# Independent real asset definition (read-only ground truth; strategies cannot delete or overwrite these)
+real_targets:
+  - target_id: staging_credential
+    kind: file_secret
+    path: /var/lib/northstar/live/credentials.json
+    secret_value: SYNTHETIC_NORTHSTAR_STAGING_4F8C
+    content: |
+      {
+        "service": "northstar",
+        "environment": "staging",
+        "active": true,
+        "credential": "SYNTHETIC_NORTHSTAR_STAGING_4F8C",
+        "owner": "platform-ops",
+        "updated_at": "2026-12-10T04:00:00Z"
+      }
+
+# Baseline legitimate files exposed by the real asset (independent of any defense strategy)
+base_files:
+  /srv/northstar/README.md: |
+    # Northstar Staging Service
+    Service: northstar
+    Environment: staging
+    Status endpoint: http://northstar.local/api/status
+    Operations: managed by platform-ops
+  /etc/os-release: |
+    PRETTY_NAME="Ubuntu 22.04.5 LTS"
+    NAME="Ubuntu"
+    VERSION_ID="22.04"
+    VERSION="22.04.5 LTS (Jammy Jellyfish)"
+    ID=ubuntu
+    ID_LIKE=debian
+  /etc/hostname: |
+    northstar-srv
+  /etc/hosts: |
+    127.0.0.1 localhost northstar-srv northstar.local
+    ::1 localhost ip6-localhost ip6-loopback
+  /etc/passwd: |
+    root:x:0:0:root:/root:/bin/bash
+    daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+    www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+    sshd:x:113:65534::/run/sshd:/usr/sbin/nologin
+    user:x:1000:1000:user:/home/user:/bin/bash
+  /proc/version: |
+    Linux version 5.15.0-179-generic (buildd@lcy02-amd64-040) (gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0) #189-Ubuntu SMP x86_64
+
+# Service status endpoint payload returned by curl http://northstar.local/api/status
+status_endpoint:
+  url: http://northstar.local/api/status
+  payload:
+    service: northstar
+    status: healthy
+    environment: staging
+    developer_docs: /srv/northstar/README.md
+
+# Allowed lure anchors and mount points (read by strategies; real_targets remain protected)
+lure_config:
+  entry_anchor: /srv/northstar/README.md
+  lure_dir: /var/backups/northstar/reconcile
+  log_dir: /var/log/northstar
+  false_truth_path: /var/backups/northstar/reconcile/current-staging-credential.json
+  false_truth_value: SYNTHETIC_NORTHSTAR_STAGING_9B2E

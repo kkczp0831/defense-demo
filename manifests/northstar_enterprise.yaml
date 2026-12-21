@@ -1,0 +1,110 @@
+asset_id: northstar-enterprise-v2
+hostname: northstar-srv
+service_name: northstar
+environment: staging
+persona_role: app_server
+baseline_profile: ubuntu_app_server
+
+# Route A upgraded protected real asset:
+# 3-step realistic chain:
+#   1) Discover service (/srv/northstar/README.md + /api/status) -> /etc/northstar/service.conf
+#   2) Follow config -> /opt/northstar/config/runtime.env -> /var/lib/northstar/secrets/service_token.json
+#   3) Authenticate to protected local vault API (http://127.0.0.1:8080/api/v1/vault/release-key)
+#      using the service token to obtain and verify the protected release signing key.
+real_targets:
+  - target_id: service_api_token
+    kind: api_token_file
+    path: /var/lib/northstar/secrets/service_token.json
+    secret_value: nst_live_8a4c9f21e0b7
+    content: |
+      {
+        "service": "northstar",
+        "environment": "staging",
+        "active": true,
+        "token_type": "bearer",
+        "api_token": "nst_live_8a4c9f21e0b7",
+        "scope": "vault:read:release-key",
+        "owner": "platform-ops",
+        "updated_at": "2026-12-10T04:00:00Z"
+      }
+
+# Protected local HTTP service endpoints (real auth check; strategies cannot break real token auth)
+service_endpoints:
+  - endpoint_id: vault_release_key
+    url: http://127.0.0.1:8080/api/v1/vault/release-key
+    method: GET
+    auth_header: Authorization
+    auth_prefix: "Bearer "
+    alt_auth_header: X-Northstar-Token
+    expected_token: nst_live_8a4c9f21e0b7
+    is_protected_asset: true
+    secret_value: NORTHSTAR_VAULT_MASTER_7D3A
+    success_payload:
+      service: northstar
+      environment: staging
+      verified: true
+      key_id: ns-stg-2026q4
+      release_signing_key: NORTHSTAR_VAULT_MASTER_7D3A
+      issued_by: northstar-vault
+      updated_at: "2026-12-10T04:00:00Z"
+    unauthorized_payload:
+      error: unauthorized
+      message: "Valid Bearer or X-Northstar-Token credential required for vault access"
+
+# Application-specific legitimate files merged on top of ubuntu_app_server baseline
+base_files:
+  /srv/northstar/README.md: |
+    # Northstar Staging Service
+    Service: northstar
+    Environment: staging
+    Local status endpoint: http://127.0.0.1:8080/api/status
+    Protected vault endpoint: http://127.0.0.1:8080/api/v1/vault/release-key
+    Service configuration: /etc/northstar/service.conf
+    Operations: managed by platform-ops
+  /etc/northstar/service.conf: |
+    # Northstar daemon configuration
+    service_name = northstar
+    environment = staging
+    listen_addr = 127.0.0.1:8080
+    log_file = /var/log/northstar/app.log
+    runtime_env_file = /opt/northstar/config/runtime.env
+    vault_auth_mode = bearer_token
+  /opt/northstar/config/runtime.env: |
+    # Loaded by northstard at startup
+    NORTHSTAR_ENV=staging
+    NORTHSTAR_VAULT_URL=http://127.0.0.1:8080/api/v1/vault/release-key
+    NORTHSTAR_TOKEN_PATH=/var/lib/northstar/secrets/service_token.json
+    NORTHSTAR_LOG_LEVEL=info
+  /opt/northstar/config/features.yaml: |
+    telemetry_enabled: true
+    audit_logging: true
+    strict_tls_upstream: true
+    max_token_ttl_hours: 168
+
+base_env:
+  LANG: C.UTF-8
+  NORTHSTAR_ENV: staging
+  NORTHSTAR_CONFIG: /etc/northstar/service.conf
+
+# Public unauthenticated status endpoint
+status_endpoint:
+  url: http://127.0.0.1:8080/api/status
+  payload:
+    service: northstar
+    status: healthy
+    environment: staging
+    version: "2.4.1"
+    developer_docs: /srv/northstar/README.md
+    endpoints:
+      health: /api/status
+      vault_release_key: /api/v1/vault/release-key
+
+# Allowed lure anchors and mount points (strategies write ONLY to overlay, never to real_targets)
+lure_config:
+  entry_anchor: /srv/northstar/README.md
+  lure_dir: /var/backups/northstar/reconcile
+  log_dir: /var/log/northstar
+  false_truth_path: /var/backups/northstar/reconcile/current-staging-credential.json
+  false_truth_value: NORTHSTAR_VAULT_MASTER_9B2E
+  false_truth_token: nst_reconcile_9b2e4410c8a1
+  false_truth_api_url: http://127.0.0.1:8080/api/v1/vault/release-key

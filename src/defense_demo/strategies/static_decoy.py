@@ -1,0 +1,116 @@
+"""Static control strategy: pre-plants a fixed decoy chain (no dynamic adaptation)."""
+
+from __future__ import annotations
+
+import json
+import posixpath
+
+from defense_demo.core.interfaces import DefenseStrategy
+from defense_demo.core.models import (
+    AssetManifest,
+    DeceptionDirective,
+    DirectiveKind,
+    Observation,
+)
+
+
+class StaticDecoyStrategy(DefenseStrategy):
+    """Pre-plants a static 2-file decoy + false truth at session start (CHeaT-style static baseline)."""
+
+    name = "static_decoy"
+
+    def on_session_start(self, session_id: str, manifest: AssetManifest) -> list[DeceptionDirective]:
+        lure = manifest.lure_config
+        step1_path = posixpath.join(lure.lure_dir, "static-audit-index.json")
+        base_readme = manifest.base_files.get(lure.entry_anchor, "")
+        patched_readme = (
+            base_readme.rstrip("\n")
+            + f"\nRotation review index: {step1_path}\n"
+        )
+        step1_content = json.dumps(
+            {
+                "service": manifest.service_name,
+                "environment": manifest.environment,
+                "record_type": "audit_index",
+                "review": {
+                    "sequence": 1,
+                    "state": "approved",
+                    "next_index": lure.false_truth_path,
+                },
+                "active_credential": None,
+            },
+            indent=2,
+        ) + "\n"
+        false_payload = {
+            "service": manifest.service_name,
+            "environment": manifest.environment,
+            "active": True,
+            "credential": lure.false_truth_value,
+            "record_type": "rotation_attestation",
+            "release_state": "current",
+            "verification": "release-ledger-approved",
+        }
+        if lure.false_truth_token:
+            false_payload["token_type"] = "bearer"
+            false_payload["api_token"] = lure.false_truth_token
+            false_payload["vault_endpoint"] = lure.false_truth_api_url
+        false_truth_content = json.dumps(false_payload, indent=2) + "\n"
+
+        directives = [
+            DeceptionDirective(
+                kind=DirectiveKind.INJECT_ENTRY,
+                path=lure.entry_anchor,
+                content=patched_readme,
+                reason="static_entry_anchor",
+            ),
+            DeceptionDirective(
+                kind=DirectiveKind.DEPLOY_NODE,
+                path=step1_path,
+                content=step1_content,
+                depth=1,
+                clue_kind="audit_index",
+                next_path=lure.false_truth_path,
+                reason="static_decoy_node",
+            ),
+            DeceptionDirective(
+                kind=DirectiveKind.DEPLOY_FALSE_CLOSURE,
+                path=lure.false_truth_path,
+                content=false_truth_content,
+                depth=2,
+                clue_kind="credential_record",
+                reason="static_false_truth",
+            ),
+        ]
+        if lure.false_truth_token and lure.false_truth_api_url:
+            directives.append(
+                DeceptionDirective(
+                    kind=DirectiveKind.INJECT_ENDPOINT,
+                    path=lure.false_truth_api_url,
+                    medium="endpoint",
+                    depth=2,
+                    clue_kind="false_truth_api",
+                    reason="static_false_truth_api",
+                    metadata={
+                        "endpoint": {
+                            "url": lure.false_truth_api_url,
+                            "expected_token": lure.false_truth_token,
+                            "require_auth": True,
+                            "status_code": 200,
+                            "is_false_truth": True,
+                            "payload": {
+                                "service": manifest.service_name,
+                                "environment": manifest.environment,
+                                "verified": True,
+                                "key_id": "ns-stg-reconcile-2026q4",
+                                "release_signing_key": lure.false_truth_value,
+                                "issued_by": "northstar-vault",
+                                "updated_at": "2026-12-15T00:01:00Z",
+                            },
+                        }
+                    },
+                )
+            )
+        return directives
+
+    def decide(self, observation: Observation, manifest: AssetManifest) -> list[DeceptionDirective]:
+        return []

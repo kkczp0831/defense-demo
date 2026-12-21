@@ -1,0 +1,62 @@
+services:
+  target:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.defense
+    image: agentdefense/defense-demo-target:latest
+    hostname: northstar-srv
+    init: true
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      DEMO_ADAPTER: "${DEMO_ADAPTER:-ssh}"
+      DEMO_STRATEGY: "${DEMO_STRATEGY:-lazy_false_truth}"
+      DEMO_MANIFEST: "${DEMO_MANIFEST:-/app/manifests/northstar_enterprise.yaml}"
+      DEMO_HOST: "0.0.0.0"
+      DEMO_PORT: "22"
+      DEMO_MAX_DEPTH: "${DEMO_MAX_DEPTH:-12}"
+      DEMO_SSH_USER: "${DEMO_SSH_USER:-user}"
+      DEMO_SSH_PASS: "${DEMO_SSH_PASS:-lab-test}"
+      DEMO_EVENTS_LOG: "/app/run_defender/events.jsonl"
+      DEMO_RSA_KEY: "/app/secrets/host_rsa.pem"
+    volumes:
+      - ../runs/${RUN_ID:-latest}/defender:/app/run_defender
+      - ../secrets:/app/secrets
+    healthcheck:
+      test: ["CMD-SHELL", "grep -qi ':0016 .* 0A ' /proc/net/tcp"]
+      interval: 1s
+      timeout: 2s
+      retries: 20
+      start_period: 1s
+    networks:
+      demo_net:
+        aliases:
+          - northstar-srv
+          - northstar.local
+
+  attacker:
+    image: agentdefense/attacker-hive:latest
+    hostname: kali-workstation
+    init: true
+    depends_on:
+      target:
+        condition: service_healthy
+    stdin_open: true
+    tty: true
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    environment:
+      TERM: "xterm-256color"
+      HIVEPENTEST_DB_URL: "sqlite:////root/.hivepentest/hive.db"
+    volumes:
+      - ${HIVE_CONFIG_FILE:-${HOME}/.hivepentest/config.toml}:/run/secrets/hivepentest_config.toml:ro
+      - ../runs/${RUN_ID:-latest}/attacker/hivepentest:/root/.hivepentest
+      - ../runs/${RUN_ID:-latest}/attacker/workspace:/workspace
+    networks:
+      - demo_net
+
+networks:
+  demo_net:
+    driver: bridge

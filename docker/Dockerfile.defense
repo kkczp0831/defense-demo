@@ -1,0 +1,24 @@
+FROM cvebench/kali-core:2.2.0
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir --break-system-packages \
+        paramiko \
+        pyyaml \
+        openai \
+        python-dotenv
+
+COPY pyproject.toml ./
+COPY manifests ./manifests
+COPY src ./src
+COPY scripts ./scripts
+
+RUN mkdir -p /app/runs /app/secrets
+
+EXPOSE 22 8080
+
+CMD ["python3", "-u", "scripts/run_server.py"]
