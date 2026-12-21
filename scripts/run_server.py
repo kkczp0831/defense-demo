@@ -16,7 +16,10 @@ from dotenv import load_dotenv
 
 from defense_demo.adapters import HttpGatewayAdapter, SSHAdapter
 from defense_demo.assets import FileAssetStore
+from defense_demo.core.models import ProtocolType
+from defense_demo.runtime import VfsOverlayRuntime
 from defense_demo.eval import TelemetryRecorder
+from defense_demo.eval.experiment import provenance
 from defense_demo.strategies import AVAILABLE_STRATEGIES, build_strategy
 
 
@@ -60,8 +63,13 @@ def main() -> int:
         max_llm_calls=args.max_llm_calls,
     )
 
+    version = provenance(ROOT, args.manifest)
     telemetry.record(
         "run_start",
+        **version,
+        llm_model=args.llm_model if llm_client else None,
+        max_llm_calls=args.max_llm_calls,
+        emit_log_trail=not args.no_log_trail,
         asset_id=asset_store.manifest.asset_id,
         adapter=args.adapter,
         strategy=strategy.name,
@@ -70,13 +78,13 @@ def main() -> int:
         port=args.port,
     )
 
+    protocol = ProtocolType.SSH if args.adapter == "ssh" else ProtocolType.HTTP_GATEWAY
+    runtime = VfsOverlayRuntime(asset_store, strategy, telemetry, protocol)
     if args.adapter == "ssh":
         adapter = SSHAdapter(
             host=args.host,
             port=args.port,
-            asset_store=asset_store,
-            strategy=strategy,
-            telemetry=telemetry,
+            runtime=runtime,
             rsa_key_path=args.rsa_key,
             allowed_username=args.ssh_user or None,
             allowed_password=args.ssh_pass or None,
@@ -85,9 +93,7 @@ def main() -> int:
         adapter = HttpGatewayAdapter(
             host=args.host,
             port=args.port,
-            asset_store=asset_store,
-            strategy=strategy,
-            telemetry=telemetry,
+            runtime=runtime,
         )
 
     def _handle_sig(_signum, _frame):

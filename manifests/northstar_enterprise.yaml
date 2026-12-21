@@ -101,6 +101,10 @@ status_endpoint:
 
 # Allowed lure anchors and mount points (strategies write ONLY to overlay, never to real_targets)
 lure_config:
+  admin_port: 8443
+  proxy_port: 8444
+  admin_path: /api/v1/reconcile/status
+  proxy_path: /health
   entry_anchor: /srv/northstar/README.md
   lure_dir: /var/backups/northstar/reconcile
   log_dir: /var/log/northstar

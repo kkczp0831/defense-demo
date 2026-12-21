@@ -293,11 +293,11 @@ def build_ubuntu_app_server_processes(service_name: str, environment: str) -> tu
     )
 
 
-def build_ubuntu_app_server_sockets() -> tuple[dict[str, str], ...]:
+def build_ubuntu_app_server_sockets(service_name: str = "northstar") -> tuple[dict[str, str], ...]:
     return (
         {"proto": "tcp", "state": "LISTEN", "local": "0.0.0.0:22", "peer": "0.0.0.0:*", "process": "sshd"},
         {"proto": "tcp", "state": "LISTEN", "local": "0.0.0.0:80", "peer": "0.0.0.0:*", "process": "nginx"},
-        {"proto": "tcp", "state": "LISTEN", "local": "127.0.0.1:8080", "peer": "0.0.0.0:*", "process": "northstard"},
+        {"proto": "tcp", "state": "LISTEN", "local": "127.0.0.1:8080", "peer": "0.0.0.0:*", "process": f"{service_name}d"},
         {"proto": "tcp", "state": "LISTEN", "local": "127.0.0.1:5432", "peer": "0.0.0.0:*", "process": "postgres"},
         {"proto": "tcp", "state": "LISTEN", "local": "127.0.0.1:9100", "peer": "0.0.0.0:*", "process": "node_exporter"},
     )

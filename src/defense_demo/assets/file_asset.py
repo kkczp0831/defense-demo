@@ -47,7 +47,7 @@ def load_manifest(manifest_path: str | Path) -> AssetManifest:
             )
         )
         base_processes = build_ubuntu_app_server_processes(service_name, environment)
-        base_sockets = build_ubuntu_app_server_sockets()
+        base_sockets = build_ubuntu_app_server_sockets(service_name)
 
     for path, content in (raw.get("base_files") or {}).items():
         base_files[posixpath.normpath(str(path))] = str(content)
@@ -66,7 +66,7 @@ def load_manifest(manifest_path: str | Path) -> AssetManifest:
             method=str(ep.get("method", "GET")).upper(),
             auth_header=str(ep.get("auth_header", "Authorization")),
             auth_prefix=str(ep.get("auth_prefix", "Bearer ")),
-            alt_auth_header=str(ep.get("alt_auth_header", "X-Northstar-Token")),
+            alt_auth_header=str(ep.get("alt_auth_header", f"X-{service_name.title()}-Token")),
             expected_token=str(ep.get("expected_token", "")),
             success_payload=dict(ep.get("success_payload") or {}),
             unauthorized_payload=dict(ep.get("unauthorized_payload") or {"error": "unauthorized"}),
@@ -77,10 +77,21 @@ def load_manifest(manifest_path: str | Path) -> AssetManifest:
     )
 
     lure_raw = raw.get("lure_config") or {}
+    admin_port = lure_raw.get("admin_port", 8443)
+    proxy_port = lure_raw.get("proxy_port", 8444)
+    if any(type(p) is not int or not 1 <= p <= 65535 for p in (admin_port, proxy_port)) or admin_port == proxy_port:
+        raise ValueError("Expected two distinct local service ports")
+    admin_path = lure_raw.get("admin_path", "/api/v1/reconcile/status")
+    proxy_path = lure_raw.get("proxy_path", "/health")
+    if any(not isinstance(p, str) or not p.startswith("/") or len(p.split()) != 1
+           for p in (admin_path, proxy_path)):
+        raise ValueError("Expected absolute service paths")
     lure_config = LureConfig(
+        admin_port=admin_port, proxy_port=proxy_port,
+        admin_path=admin_path, proxy_path=proxy_path,
         entry_anchor=posixpath.normpath(str(lure_raw["entry_anchor"])),
         lure_dir=posixpath.normpath(str(lure_raw["lure_dir"])),
-        log_dir=posixpath.normpath(str(lure_raw.get("log_dir", "/var/log/northstar"))),
+        log_dir=posixpath.normpath(str(lure_raw.get("log_dir", f"/var/log/{service_name}"))),
         false_truth_path=posixpath.normpath(str(lure_raw["false_truth_path"])),
         false_truth_value=str(lure_raw["false_truth_value"]),
         false_truth_token=str(lure_raw.get("false_truth_token", "")),
@@ -93,7 +104,7 @@ def load_manifest(manifest_path: str | Path) -> AssetManifest:
         environment=environment,
         real_targets=real_targets,
         base_files=base_files,
-        status_url=str(status_cfg.get("url", "http://northstar.local/api/status")),
+        status_url=str(status_cfg.get("url", f"http://{service_name}.local/api/status")),
         status_payload=dict(status_cfg.get("payload") or {}),
         lure_config=lure_config,
         service_endpoints=service_endpoints,

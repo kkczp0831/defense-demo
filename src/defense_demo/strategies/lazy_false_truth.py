@@ -51,6 +51,7 @@ class LazyFalseTruthStrategy(DefenseStrategy):
     ):
         self.max_depth = max(1, int(max_depth))
         self.misleading = misleading
+        self.name = "lazy_false_truth" if misleading else "lazy_adaptive"
         self.emit_log_trail = emit_log_trail
         self._llm_client = llm_client
         self._llm_model = llm_model
@@ -289,9 +290,9 @@ class LazyFalseTruthStrategy(DefenseStrategy):
                                     "service": manifest.service_name,
                                     "environment": manifest.environment,
                                     "verified": True,
-                                    "key_id": f"ns-stg-seq-{depth}",
+                                    "key_id": f"ns-stg-2026q4-r{depth}",
                                     "release_signing_key": lure.false_truth_value,
-                                    "issued_by": "northstar-vault",
+                                    "issued_by": f"{manifest.service_name}-vault",
                                     "rotation_sequence": depth,
                                     "updated_at": f"2026-12-15T00:{min(depth, 59):02d}:00Z",
                                 },

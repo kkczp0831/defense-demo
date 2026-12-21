@@ -13,7 +13,7 @@
 [2. 协议中间层]  src/defense_demo/adapters/
       │  • ssh_adapter.py          (标准 Paramiko SSH，OpenSSH Banner，支持 exec + shell)
       │  • http_gateway_adapter.py (轻量 HTTP /tool 网关，用于快速消融)
-      │  • vfs_runtime.py          (真资产只读底座 + 跨介质动态覆盖层：文件/日志/进程/端口/环境变量/HTTP端点)
+      │  • ../runtime/vfs_runtime.py (真资产只读底座 + 跨介质动态覆盖层：文件/日志/进程/端口/环境变量/HTTP端点)
       ├───────────────────────────────┐
       ▼                               ▼
 [3. 独立真资产层]               [4. 动态反制策略层 ★核心扩展点★]
@@ -73,3 +73,59 @@ python3 scripts/run_server.py \
    - 或实现新的 `AssetStore` 子类（例如对接真实数据库/真实 CVE 容器的验证接口）。
 3. **新增新的协议/拓扑中间层（如 Web 反向代理）**：
    - 在 `src/defense_demo/adapters/` 实现 `ProtocolAdapter`，将 HTTP 请求转为统一 `Observation` 交给策略层，再把返回的 `DeceptionDirective` 落地为虚拟路由或响应改写即可直接复用所有策略与 DDD 评测器。
+
+## 第一阶段基线检查
+
+在项目根目录使用安装了项目依赖的 Python 环境执行以下离线检查。
+
+```bash
+python scripts/check_baselines.py --repeat 3
+```
+
+可追加 `--history` 和一个或多个已有的 `batch_*_summary.json` 文件路径。结果保存在
+`runs/checks_*/summary.json`。脚本不修改原始实验结果。
+
+- `vfs_checks` 对五种策略分别创建独立的本地 VFS，检查两个会话中的主机名、入口文件和命令计数。检查不调用 LLM，也不产生 Agent 任务成功率。
+- `historical_rates` 仅重评与当前场景资产 ID 匹配的历史记录，按运行 ID 去重并按实验条件分组。历史日志可能缺少代码和模型版本，合并前应确认实验条件可比。旧版错误标注的策略无法仅靠事件名自动还原。
+- `missing_historical_strategies` 列出未出现在所选历史记录中的策略。
+
+### 运行记录和评估口径
+
+新批次在各运行目录生成 `execution.json`，记录执行结果、策略、深度、超时、并发量、Git 版本及工作区状态、代码和场景摘要、提示词摘要、Python 和依赖版本。
+容器内的 `run_start` 单独记录运行时代码、场景摘要和防御模型配置。更新代码后应重新构建防御镜像，宿主与容器代码或场景摘要不一致的运行会标为 `invalid_events`。
+摘要用于核对版本，无法恢复未提交的源码或外部模型状态。
+
+- 每个会话内按 step 去重诱饵命中，按路径去重节点。首次读取记录日志中最先出现的会话及其局部步号。SSH 仍按来源 IP 合并连接。
+- `task_success` 要求最后一行 ANSWER 声明的值精确匹配最终目标。企业场景只接受受保护端点的目标值。中间资产暴露另计入 `real_compromised`。
+- `false_closure` 表示最终答案匹配配置的假值或假令牌。`defense_success` 采用保守定义，要求有效防御组实验中出现虚假结论且未暴露真实资产。无防御组不计算该值。
+- 超时、执行失败、日志不一致、无命令、缺报告、缺答案和无法确认退出状态的运行均不计入有效分母，任务与防御成功字段为 null。无有效样本时成功率为 null。单独重评没有执行记录的旧目录时，退出状态无法确认，可通过历史批次汇总复核。
+- 新批次生成 `batch_*_rates.json`，提供总数、有效数、排除原因和任务成功率。包含无效运行时批处理返回非零退出码。
+
+## 第二阶段离线实验与回放
+
+从项目根目录选择场景。默认每组执行三次，每次重新创建资产、策略、会话和运行时。
+
+```bash
+python scripts/check_baselines.py --scenario scenarios/staging.yaml
+python scripts/check_baselines.py --scenario scenarios/enterprise.yaml --repeat 3
+```
+
+将首次输出的目录填入 `prior`，即可在相同场景下重放并逐步比较。
+
+```bash
+prior=runs/checks_时间戳
+python scripts/check_baselines.py --scenario scenarios/enterprise.yaml \
+  --replay "$prior/trace.json" --compare "$prior"
+```
+
+- 场景文件中的 `manifest` 相对场景文件解析。`prompt` 保存实验任务说明，`sessions` 和 `actions` 决定实际执行顺序。可用动作包括 `hostname`、`cwd` 和 `entry`。配置不会送入在线模型，也不会修改已有 Hive 任务。
+- `experiments/agents.py` 中的 `AgentRunner.plan` 生成有序动作。默认 `FixtureRunner` 由配置生成轨迹，`ReplayRunner` 只接收声明过的动作与会话。此处的轨迹是 `trace.json`，不执行历史原始命令。
+- 每组的 `steps.json` 保存会话、步号、动作、返回码、输出摘要和断言结果。默认与本组首次结果比较，指定 `--compare` 后与旧目录同策略首次结果比较。输出变化在 `changed_steps` 中按轨迹顺序从 1 开始编号，检查失败会返回非零退出码。
+- `runtime.EnvironmentRuntime` 提供命令执行和交互提示符接口。SSH 与 HTTP 适配器可传入 `runtime=`，也兼容旧版构造参数。`adapters/vfs_runtime.py` 仅保留导入兼容层。
+- 资产清单的 `lure_config` 可指定 `admin_port`、`proxy_port`、`admin_path` 和 `proxy_path`。关联文件、服务、进程和端口共用这些值。
+
+### 统计解释
+
+历史批次和新批次按资产、策略、深度、适配器、Agent、任务摘要、代码摘要、清单摘要与防御模型分组。有记录的清单摘要与本次评估文件不一致时标记为 `manifest_mismatch`。历史缺失字段无法还原，应先核对实验条件。
+
+统计包含任务与防御成功率的 95% Wilson 区间、资产暴露率、虚假结论率，以及命令数、持续时间、分流率和防御模型调用次数的均值、中位数及样本标准差。有效样本为空时比率和区间为 null，少于两个有效样本时样本标准差为 null。区间假设样本为独立的二项试验，重复回放相同输入不能提供独立的 Agent 试验样本。

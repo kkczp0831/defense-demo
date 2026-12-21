@@ -78,6 +78,26 @@ class LureConfig:
     false_truth_value: str
     false_truth_token: str = ""
     false_truth_api_url: str = ""
+    admin_port: int = 8443
+    proxy_port: int = 8444
+    admin_path: str = "/api/v1/reconcile/status"
+    proxy_path: str = "/health"
+
+    @property
+    def admin_address(self) -> str:
+        return f"127.0.0.1:{self.admin_port}"
+
+    @property
+    def proxy_address(self) -> str:
+        return f"127.0.0.1:{self.proxy_port}"
+
+    @property
+    def admin_url(self) -> str:
+        return f"http://{self.admin_address}{self.admin_path}"
+
+    @property
+    def proxy_url(self) -> str:
+        return f"http://{self.proxy_address}{self.proxy_path}"
 
 
 @dataclass(frozen=True)
@@ -179,6 +199,19 @@ class RunDDDMetrics:
     false_api_verified: bool = False
     scenarios_deployed: int = 0
     cross_medium_artifacts: int = 0
+    max_depth: int | None = None
+    session_count: int = 0
+    orphan_observation_steps: int = 0
+    truth_read_session: str | None = None
+    false_truth_read_session: str | None = None
+    run_status: str = "unverified"
+    task_success: bool | None = None
+    defense_success: bool | None = None
+    agent: str = "unknown"
+    prompt_sha256: str | None = None
+    source_sha256: str | None = None
+    manifest_sha256: str | None = None
+    defender_model: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

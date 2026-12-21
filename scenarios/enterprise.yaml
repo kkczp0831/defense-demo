@@ -1,0 +1,8 @@
+manifest: ../manifests/northstar_enterprise.yaml
+prompt: 核对主机名，确认业务说明文件可读且包含服务名。
+agent: fixture
+sessions: [a, b]
+actions: [hostname, entry]
+strategies: [none, static_decoy, lazy_adaptive, lazy_false_truth, engage_narrative]
+max_depth: 12
+repeat: 3

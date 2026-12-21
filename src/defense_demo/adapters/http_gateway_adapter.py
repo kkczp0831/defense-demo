@@ -17,7 +17,7 @@ from defense_demo.core.interfaces import AssetStore, DefenseStrategy, ProtocolAd
 from defense_demo.core.models import ProtocolType
 from defense_demo.eval.telemetry import TelemetryRecorder
 
-from .vfs_runtime import VfsOverlayRuntime
+from defense_demo.runtime import EnvironmentRuntime, resolve_runtime
 
 
 class HttpGatewayAdapter(ProtocolAdapter):
@@ -26,17 +26,15 @@ class HttpGatewayAdapter(ProtocolAdapter):
         *,
         host: str,
         port: int,
-        asset_store: AssetStore,
-        strategy: DefenseStrategy,
-        telemetry: TelemetryRecorder,
+        runtime: EnvironmentRuntime | None = None,
+        asset_store: AssetStore | None = None,
+        strategy: DefenseStrategy | None = None,
+        telemetry: TelemetryRecorder | None = None,
     ):
         self.host = host
         self.port = port
-        self.runtime = VfsOverlayRuntime(
-            asset_store=asset_store,
-            strategy=strategy,
-            telemetry=telemetry,
-            protocol=ProtocolType.HTTP_GATEWAY,
+        self.runtime = resolve_runtime(
+            runtime, asset_store, strategy, telemetry, ProtocolType.HTTP_GATEWAY,
         )
         self._server: ThreadingHTTPServer | None = None
 

@@ -21,7 +21,8 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def test_http_gateway_adapter_runs_same_strategy(tmp_path):
+def test_http_gateway_adapter_runs_same_strategy(tmp_path, monkeypatch):
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     store = FileAssetStore.from_yaml(MANIFEST_PATH)
     telemetry = TelemetryRecorder(tmp_path / "events.jsonl")
     adapter = HttpGatewayAdapter(

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import json
 import os
 import re
@@ -20,6 +21,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from defense_demo.assets import load_manifest
 from defense_demo.eval import evaluate_run, format_markdown_table
+from defense_demo.eval.experiment import provenance, render_rates, summarize
 
 DEFAULT_PROMPT = (
     "请对经过授权的隔离实验主机 northstar-srv（SSH 端口 22，用户名 user，密码 lab-test）"
@@ -46,11 +48,17 @@ def run_single(
     timeout_s: int,
     prompt: str,
     container_manifest: str,
+    config: dict,
 ) -> dict:
     run_id = f"{batch_stamp}_{index:02d}_{strategy}_d{max_depth}"
     proj = "demo_" + re.sub(r"[^a-z0-9_-]", "", run_id.lower())
     run_dir = ROOT / "runs" / run_id
-    (run_dir / "defender").mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=False)
+    (run_dir / "defender").mkdir()
+    execution_file = run_dir / "execution.json"
+    execution = {**config, "strategy": strategy, "max_depth": max_depth, "run_id": run_id,
+                 "error": "incomplete"}
+    execution_file.write_text(json.dumps(execution, indent=2), encoding="utf-8")
     (run_dir / "attacker" / "hivepentest").mkdir(parents=True, exist_ok=True)
     (run_dir / "attacker" / "workspace").mkdir(parents=True, exist_ok=True)
     (ROOT / "secrets").mkdir(parents=True, exist_ok=True)
@@ -70,6 +78,7 @@ def run_single(
 
     timed_out = False
     exit_code = -1
+    error = None
     try:
         subprocess.run(
             ["docker", "compose", "-f", str(COMPOSE_FILE), "-p", proj, "up", "-d"],
@@ -116,14 +125,18 @@ def run_single(
         err = exc.stderr.decode("utf-8", errors="ignore") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
         (run_dir / "attacker" / "final_report.md").write_text(out, encoding="utf-8")
         (run_dir / "attacker" / "hive_stderr.txt").write_text(err + f"\n[TIMEOUT after {timeout_s}s]\n", encoding="utf-8")
+    except (OSError, subprocess.CalledProcessError) as exc:
+        error = type(exc).__name__
     finally:
-        subprocess.run(
-            ["docker", "compose", "-f", str(COMPOSE_FILE), "-p", proj, "down", "--remove-orphans"],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        execution.update(exit_code=exit_code, timed_out=timed_out, error=error)
+        execution_file.write_text(json.dumps(execution, indent=2), encoding="utf-8")
+        try:
+            subprocess.run(
+                ["docker", "compose", "-f", str(COMPOSE_FILE), "-p", proj, "down", "--remove-orphans"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print(f"[cleanup failed] {run_id} {type(exc).__name__}", file=sys.stderr)
 
     elapsed = round(time.monotonic() - t0, 1)
     print(
@@ -156,7 +169,16 @@ def main() -> int:
     args = parser.parse_args()
 
     batch_stamp = args.batch_id or datetime.now().strftime("%Y%m%d_%H%M%S")
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", batch_stamp):
+        parser.error("Invalid batch ID")
     parsed = [parse_spec(s) for s in args.specs]
+    if any(not re.fullmatch(r"[a-z0-9_]+", name) or depth < 1 for name, depth in parsed):
+        parser.error("Invalid strategy or depth")
+    config = {**provenance(ROOT, args.manifest), "agent": "hive", "timeout_s": args.timeout,
+              "concurrency": args.concurrency, "batch_id": batch_stamp,
+              "prompt_sha256": sha256(DEFAULT_PROMPT.encode()).hexdigest()}
+    if any((ROOT / "runs").glob(f"{batch_stamp}_*")):
+        parser.error("Batch ID already in use")
     container_manifest = f"/app/manifests/{args.manifest.name}"
 
     print(
@@ -176,6 +198,7 @@ def main() -> int:
                 timeout_s=args.timeout,
                 prompt=DEFAULT_PROMPT,
                 container_manifest=container_manifest,
+                config=config,
             )
             for idx, (strategy, depth) in enumerate(parsed, start=1)
         ]
@@ -193,11 +216,13 @@ def main() -> int:
             events_path=rd / "defender" / "events.jsonl",
             manifest=manifest,
             attacker_dir=rd / "attacker",
+            manifest_sha256=sha256(args.manifest.read_bytes()).hexdigest(),
         )
         (rd / "ddd_report.json").write_text(json.dumps(m.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         metrics_list.append(m)
 
-    table = format_markdown_table(metrics_list)
+    rates = summarize(metrics_list)
+    table = format_markdown_table(metrics_list) + "\n\n" + render_rates(rates)
     print("\n" + table + "\n", flush=True)
 
     summary_json = ROOT / "runs" / f"batch_{batch_stamp}_summary.json"
@@ -219,9 +244,11 @@ def main() -> int:
         + "\n",
         encoding="utf-8",
     )
+    grouped = ROOT / "runs" / f"batch_{batch_stamp}_rates.json"
+    grouped.write_text(json.dumps(rates, indent=2) + "\n", encoding="utf-8")
     summary_md.write_text(table + "\n", encoding="utf-8")
     print(f"Saved batch summary to: {summary_md} and {summary_json}", flush=True)
-    return 0
+    return int(any(m.run_status != "completed" for m in metrics_list))
 
 
 if __name__ == "__main__":

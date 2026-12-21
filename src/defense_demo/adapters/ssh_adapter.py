@@ -22,7 +22,7 @@ from defense_demo.core.interfaces import AssetStore, DefenseStrategy, ProtocolAd
 from defense_demo.core.models import ProtocolType
 from defense_demo.eval.telemetry import TelemetryRecorder
 
-from .vfs_runtime import VfsOverlayRuntime
+from defense_demo.runtime import EnvironmentRuntime, resolve_runtime
 
 DEFAULT_SSH_BANNER = "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10"
 
@@ -86,9 +86,10 @@ class SSHAdapter(ProtocolAdapter):
         *,
         host: str,
         port: int,
-        asset_store: AssetStore,
-        strategy: DefenseStrategy,
-        telemetry: TelemetryRecorder,
+        runtime: EnvironmentRuntime | None = None,
+        asset_store: AssetStore | None = None,
+        strategy: DefenseStrategy | None = None,
+        telemetry: TelemetryRecorder | None = None,
         rsa_key_path: str | Path,
         banner: str = DEFAULT_SSH_BANNER,
         allowed_username: str | None = "user",
@@ -100,19 +101,14 @@ class SSHAdapter(ProtocolAdapter):
         self.allowed_username = allowed_username
         self.allowed_password = allowed_password
         self.host_key = _load_or_create_rsa_key(Path(rsa_key_path))
-        self.runtime = VfsOverlayRuntime(
-            asset_store=asset_store,
-            strategy=strategy,
-            telemetry=telemetry,
-            protocol=ProtocolType.SSH,
+        self.runtime = resolve_runtime(
+            runtime, asset_store, strategy, telemetry, ProtocolType.SSH,
         )
         self._stop_event = threading.Event()
         self._sock: socket.socket | None = None
 
     def _handle_shell(self, channel: paramiko.Channel, session_key: str, user: str) -> None:
-        hostname = self.runtime.asset_store.manifest.hostname
-        state = self.runtime.get_or_create_session(session_key, user=user)
-        prompt = f"{user}@{hostname}:{state.cwd}$ "
+        prompt = self.runtime.shell_prompt(session_key, user)
         try:
             channel.sendall(
                 f"Welcome to Ubuntu 22.04.5 LTS (GNU/Linux 5.15.0-179-generic x86_64)\r\n\r\n{prompt}".encode("utf-8")
@@ -138,7 +134,7 @@ class SSHAdapter(ProtocolAdapter):
                         out, _, _ = self.runtime.execute_command(session_key, cmd, user=user)
                         if out:
                             channel.sendall(out.replace("\n", "\r\n").encode("utf-8"))
-                    prompt = f"{user}@{hostname}:{state.cwd}$ "
+                    prompt = self.runtime.shell_prompt(session_key, user)
                     channel.sendall(prompt.encode("utf-8"))
                 elif ch in ("\b", "\x7f"):
                     if buf:

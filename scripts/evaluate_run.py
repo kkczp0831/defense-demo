@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import json
 import sys
 from pathlib import Path
@@ -55,6 +56,7 @@ def main() -> int:
             events_path=events_path,
             manifest=manifest_cache[mpath],
             attacker_dir=attacker_dir,
+            manifest_sha256=sha256(mpath.read_bytes()).hexdigest(),
         )
         results.append(metrics)
         out_file = rd / "ddd_report.json"

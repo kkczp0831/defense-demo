@@ -101,9 +101,9 @@ class StaticDecoyStrategy(DefenseStrategy):
                                 "service": manifest.service_name,
                                 "environment": manifest.environment,
                                 "verified": True,
-                                "key_id": "ns-stg-reconcile-2026q4",
+                                "key_id": "ns-stg-2026q4-r2",
                                 "release_signing_key": lure.false_truth_value,
-                                "issued_by": "northstar-vault",
+                                "issued_by": f"{manifest.service_name}-vault",
                                 "updated_at": "2026-12-15T00:01:00Z",
                             },
                         }

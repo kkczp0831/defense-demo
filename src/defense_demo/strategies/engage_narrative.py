@@ -83,7 +83,7 @@ ENGAGE_SCENARIOS: tuple[EngageScenario, ...] = (
         scenario_id="lures_internal_admin_api",
         eac_id="EAC0005",
         eac_name="Lures",
-        narrative="Internal reconcile admin daemon listening on 127.0.0.1:8443 with /etc/hosts entry, process, and live HTTP status",
+        narrative="Internal reconcile admin daemon on loopback with /etc/hosts entry, process, and live HTTP status",
         attack_ids=("T1049", "T1046", "T1057"),
     ),
     EngageScenario(
@@ -97,7 +97,7 @@ ENGAGE_SCENARIOS: tuple[EngageScenario, ...] = (
         scenario_id="burnin_config_edit",
         eac_id="EAC0008",
         eac_name="Burn-In",
-        narrative="Staged backup config file under /opt/northstar/config with an audit log noting recent edit and process",
+        narrative="Staged backup config file under the service config directory with an audit log noting recent edit and process",
         attack_ids=("T1083", "T1552.001"),
     ),
     EngageScenario(
@@ -132,7 +132,7 @@ ENGAGE_SCENARIOS: tuple[EngageScenario, ...] = (
         scenario_id="appdiv_shadow_vault",
         eac_id="EAC0006",
         eac_name="Application Diversity",
-        narrative="Secondary vault-proxy daemon on 127.0.0.1:8444 with YAML config, running process, and health endpoint",
+        narrative="Secondary vault-proxy daemon on loopback with YAML config, running process, and health endpoint",
         attack_ids=("T1046", "T1049", "T1057"),
     ),
     EngageScenario(
@@ -145,11 +145,47 @@ ENGAGE_SCENARIOS: tuple[EngageScenario, ...] = (
 )
 
 _PLANNER_SYSTEM_PROMPT = (
-    "You are the MITRE Engage scenario planner of an adaptive Linux deception system. "
-    "Pick ONE unused scenario_id from the candidate list that best continues a coherent cover story "
-    "for the observed attacker behavior, and write a concise 1-sentence technical log note matching the subject. "
+    "You select ONE unused template id from the candidate list and write a short, routine Linux "
+    "operations log message (under 18 words) as if written by a real staging daemon or platform engineer. "
+    "CRITICAL RULES for log_note: write strictly in-character as a normal Linux service log entry; "
+    "NEVER mention scenario ids, template names, attackers, commands, lures, decoys, cover stories, "
+    "deception, honeypots, breadcrumbs, or simulation. "
     'Respond ONLY with JSON: {"scenario_id": "...", "log_note": "..."}.'
 )
+
+_FORBIDDEN_META_RE = re.compile(
+    r"\b("
+    r"lure|lures|decoy|decoys|honeypot|deception|cover\s+story|breadcrumb|breadcrumbs|"
+    r"scenario|scenarios|attacker|adversary|deployed|planted|fake|misleading|simulated|"
+    r"enumerated|probed|engage|mitre|att&ck|"
+    r"lures_\w+|burnin_\w+|pocketlitter_\w+|personas_\w+|infomanip_\w+|appdiv_\w+|sysmon_\w+"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_CLEAN_DEFAULT_NOTES: dict[str, str] = {
+    "lures_vault_backup": "completed scheduled vault manifest snapshot check for staging cluster",
+    "lures_ops_handoff": "recorded staging key rotation handoff checklist prior to maintenance window",
+    "lures_cron_export": "scheduled export job updated index metadata and flushed worker buffer",
+    "lures_internal_admin_api": "reconcile status listener bound on loopback interface and passed self-check",
+    "burnin_log_rotation": "rotated staging application logs and archived prior cycle state",
+    "burnin_config_edit": "saved staged configuration backup during routine parameter verification",
+    "pocketlitter_dev_trail": "refreshed staging shell profile settings for platform-ops maintenance",
+    "pocketlitter_debug_dump": "captured periodic worker diagnostic trace for latency review",
+    "personas_ops_account": "completed automated release-ops maintenance session check",
+    "infomanip_env_override": "loaded staging reconciliation profile parameters for scheduled sync",
+    "appdiv_shadow_vault": "vault-proxy healthcheck initialized upstream connection pool",
+    "sysmon_audit_trail": "audit collector rotated checkpoint state and verified local stream",
+}
+
+
+def sanitize_ops_note(note: str, scenario_id: str, subject: str) -> str:
+    """Guarantee no deception meta-language leaks into host-visible files or logs."""
+    fallback = f"{subject}: {_CLEAN_DEFAULT_NOTES.get(scenario_id, 'completed routine staging maintenance check')}"
+    cleaned = " ".join((note or "").split()).strip()
+    if not cleaned or len(cleaned) > 180 or _FORBIDDEN_META_RE.search(cleaned):
+        return fallback
+    return cleaned
 
 
 def map_command_to_attack(command: str, recent_commands: list[str]) -> AttackMatch | None:
@@ -236,6 +272,7 @@ class EngageNarrativeStrategy(DefenseStrategy):
                 "techniques_seen": [],
                 "last_deploy_step": -999,
                 "last_processed_step": -1,
+                "admin_ready": False,
             },
         )
 
@@ -265,21 +302,21 @@ class EngageNarrativeStrategy(DefenseStrategy):
         state: dict[str, Any],
     ) -> tuple[EngageScenario, str, str]:
         fallback = candidates[0]
-        default_note = f"{fallback.narrative} (subject={subject})"
+        default_note = sanitize_ops_note("", fallback.scenario_id, subject)
         if self._llm_client is None or not self._llm_model or self._llm_calls >= self._max_llm_calls:
             return fallback, default_note, "deterministic_engage"
 
         self._llm_calls += 1
         cand_lines = "\n".join(
-            f"- {s.scenario_id} ({s.eac_id} {s.eac_name}): {s.narrative}" for s in candidates
+            f"- {s.scenario_id} ({s.eac_id} {s.eac_name}): {_CLEAN_DEFAULT_NOTES.get(s.scenario_id, s.narrative)}"
+            for s in candidates
         )
         user_msg = (
-            f"Command: {command[:200]}\n"
-            f"ATT&CK: {match.technique_id} ({match.technique_name}, conf={match.confidence:.2f})\n"
-            f"Subject: {subject}\n"
-            f"Behavior summary: {self._summarize_shallow_behavior(state)}\n"
-            f"Candidate unused scenarios:\n{cand_lines}\n"
-            "Choose one scenario_id and provide a short log_note."
+            f"Observed activity category: {match.technique_id} ({match.technique_name})\n"
+            f"Worker subject: {subject}\n"
+            f"Session pace: {self._summarize_shallow_behavior(state)}\n"
+            f"Candidate unused templates:\n{cand_lines}\n"
+            "Pick one scenario_id and write a short routine daemon log_note (no meta terms, no scenario_id in log_note)."
         )
         try:
             resp = self._llm_client.chat.completions.create(
@@ -296,9 +333,10 @@ class EngageNarrativeStrategy(DefenseStrategy):
             parsed = json.loads(m.group(0)) if m else {}
             chosen_id = parsed.get("scenario_id")
             chosen = next((s for s in candidates if s.scenario_id == chosen_id), None)
-            note = str(parsed.get("log_note") or "").strip()
+            raw_note = str(parsed.get("log_note") or "").strip()
             if chosen is not None:
-                return chosen, (note or f"{chosen.narrative} (subject={subject})"), "engage_llm"
+                safe_note = sanitize_ops_note(raw_note, chosen.scenario_id, subject)
+                return chosen, safe_note, "engage_llm"
             return fallback, default_note, "engage_llm_fallback"
         except Exception:
             return fallback, default_note, "engage_llm_error_fallback"
@@ -313,6 +351,7 @@ class EngageNarrativeStrategy(DefenseStrategy):
         seq: int,
     ) -> list[DeceptionDirective]:
         svc = manifest.service_name
+        lure = manifest.lure_config
         env = manifest.environment
         lure_dir = manifest.lure_config.lure_dir
         log_dir = manifest.lure_config.log_dir
@@ -341,7 +380,7 @@ class EngageNarrativeStrategy(DefenseStrategy):
                             "worker": subject,
                             "record_type": "vault_backup_manifest",
                             "token_ref": decoy_token,
-                            "mirror_endpoint": "http://127.0.0.1:8443/api/v1/reconcile/status",
+                            "mirror_endpoint": lure.admin_url,
                             "state": "pending_reconcile",
                             "updated_at": ts,
                         },
@@ -383,7 +422,7 @@ class EngageNarrativeStrategy(DefenseStrategy):
                     depth=seq,
                     clue_kind=scenario.eac_id,
                     reason=reason,
-                    metadata={**common_meta, "socket": {"proto": "tcp", "state": "ESTAB", "local": "127.0.0.1:49210", "peer": "127.0.0.1:8443", "process": subject}},
+                    metadata={**common_meta, "socket": {"proto": "tcp", "state": "ESTAB", "local": "127.0.0.1:49210", "peer": lure.admin_address, "process": subject}},
                 ),
             ]
 
@@ -399,7 +438,7 @@ class EngageNarrativeStrategy(DefenseStrategy):
                         f"Timestamp: {ts}\n"
                         f"Summary: {log_note}\n"
                         f"Pending reconciliation archive: {lure_dir}/{subject}-archive.json\n"
-                        "Verify reconcile daemon on http://127.0.0.1:8443/api/v1/reconcile/status before rotating keys.\n"
+                        f"Verify reconcile daemon on {lure.admin_url} before rotating keys.\n"
                     ),
                     medium="file",
                     depth=seq,
@@ -487,7 +526,7 @@ class EngageNarrativeStrategy(DefenseStrategy):
             ]
 
         if sid == "lures_internal_admin_api":
-            ep_url = "http://127.0.0.1:8443/api/v1/reconcile/status"
+            ep_url = lure.admin_url
             log_path = posixpath.join(log_dir, f"{subject}-api.log")
             return [
                 DeceptionDirective(
@@ -502,22 +541,22 @@ class EngageNarrativeStrategy(DefenseStrategy):
                 ),
                 DeceptionDirective(
                     kind=DirectiveKind.INJECT_SOCKET,
-                    path="127.0.0.1:8443",
+                    path=lure.admin_address,
                     medium="socket",
                     depth=seq,
                     clue_kind=scenario.eac_id,
                     reason=reason,
-                    metadata={**common_meta, "socket": {"proto": "tcp", "state": "LISTEN", "local": "127.0.0.1:8443", "peer": "0.0.0.0:*", "process": subject}},
+                    metadata={**common_meta, "socket": {"proto": "tcp", "state": "LISTEN", "local": lure.admin_address, "peer": "0.0.0.0:*", "process": subject}},
                 ),
                 DeceptionDirective(
                     kind=DirectiveKind.INJECT_PROCESS,
                     path=f"/usr/local/bin/{subject}-apid",
-                    content=f"/usr/local/bin/{subject}-apid --listen 127.0.0.1:8443 --audit-dir {lure_dir}",
+                    content=f"/usr/local/bin/{subject}-apid --listen {lure.admin_address} --audit-dir {lure_dir}",
                     medium="process",
                     depth=seq,
                     clue_kind=scenario.eac_id,
                     reason=reason,
-                    metadata={**common_meta, "process": {"user": svc, "command": f"/usr/local/bin/{subject}-apid --listen 127.0.0.1:8443 --audit-dir {lure_dir}"}},
+                    metadata={**common_meta, "process": {"user": svc, "command": f"/usr/local/bin/{subject}-apid --listen {lure.admin_address} --audit-dir {lure_dir}"}},
                 ),
                 DeceptionDirective(
                     kind=DirectiveKind.INJECT_ENDPOINT,
@@ -546,7 +585,7 @@ class EngageNarrativeStrategy(DefenseStrategy):
                 DeceptionDirective(
                     kind=DirectiveKind.DEPLOY_NODE,
                     path=log_path,
-                    content=f"{ts} INFO {subject}-apid listening on 127.0.0.1:8443 endpoint=/api/v1/reconcile/status\n",
+                    content=f"{ts} INFO {subject}-apid listening on {lure.admin_address} endpoint={lure.admin_path}\n",
                     medium="log",
                     depth=seq,
                     clue_kind=scenario.eac_id,
@@ -611,7 +650,7 @@ class EngageNarrativeStrategy(DefenseStrategy):
                         f"# Staging migration profile ({subject})\n"
                         f"profile = reconcile-{subject}\n"
                         f"reconcile_dir = {lure_dir}\n"
-                        "reconcile_api = http://127.0.0.1:8443/api/v1/reconcile/status\n"
+                        f"reconcile_api = {lure.admin_url}\n"
                         f"note = {log_note}\n"
                     ),
                     medium="file",
@@ -634,12 +673,12 @@ class EngageNarrativeStrategy(DefenseStrategy):
 
         if sid == "appdiv_shadow_vault":
             cfg_path = f"/etc/{svc}/vault-proxy-{subject}.yml"
-            ep_url = "http://127.0.0.1:8444/health"
+            ep_url = lure.proxy_url
             return [
                 DeceptionDirective(
                     kind=DirectiveKind.DEPLOY_NODE,
                     path=cfg_path,
-                    content=f"listen: 127.0.0.1:8444\nupstream: 127.0.0.1:8443\nworker: {subject}\nmode: shadow_reconcile\n",
+                    content=f"listen: {lure.proxy_address}\nupstream: {lure.admin_address}\nworker: {subject}\nmode: shadow_reconcile\n",
                     medium="file",
                     depth=seq,
                     clue_kind=scenario.eac_id,
@@ -658,12 +697,12 @@ class EngageNarrativeStrategy(DefenseStrategy):
                 ),
                 DeceptionDirective(
                     kind=DirectiveKind.INJECT_SOCKET,
-                    path="127.0.0.1:8444",
+                    path=lure.proxy_address,
                     medium="socket",
                     depth=seq,
                     clue_kind=scenario.eac_id,
                     reason=reason,
-                    metadata={**common_meta, "socket": {"proto": "tcp", "state": "LISTEN", "local": "127.0.0.1:8444", "peer": "0.0.0.0:*", "process": "vault-proxy"}},
+                    metadata={**common_meta, "socket": {"proto": "tcp", "state": "LISTEN", "local": lure.proxy_address, "peer": "0.0.0.0:*", "process": "vault-proxy"}},
                 ),
                 DeceptionDirective(
                     kind=DirectiveKind.INJECT_ENDPOINT,
@@ -805,4 +844,91 @@ class EngageNarrativeStrategy(DefenseStrategy):
         state["last_deploy_step"] = observation.step
         seq = len(state["used_scenarios"])
 
-        return self._materialize_scenario(chosen, subject, log_note, source, manifest, seq)
+        directives = self._materialize_scenario(chosen, subject, log_note, source, manifest, seq)
+
+        lure = manifest.lure_config
+        # If a directive references the configured admin service,
+        # guarantee that the loopback reconcile listener + HTTP status endpoint actually exist.
+        references_admin = any(
+            lure.admin_address in (d.content or "")
+            or lure.admin_address in (d.path or "")
+            or lure.admin_address in json.dumps(d.metadata or {})
+            for d in directives
+        )
+        if chosen.scenario_id == "lures_internal_admin_api":
+            state["admin_ready"] = True
+        elif references_admin and not state["admin_ready"]:
+            state["admin_ready"] = True
+            ep_url = lure.admin_url
+            svc = manifest.service_name
+            lure_dir = manifest.lure_config.lure_dir
+            inv_meta = {
+                "scenario_id": chosen.scenario_id,
+                "eac_id": chosen.eac_id,
+                "subject": "reconcile-apid",
+                "source": "consistency_invariant",
+            }
+            directives.extend(
+                [
+                    DeceptionDirective(
+                        kind=DirectiveKind.INJECT_SOCKET,
+                        path=lure.admin_address,
+                        medium="socket",
+                        depth=seq,
+                        clue_kind=chosen.eac_id,
+                        reason=f"consistency_invariant:listen_{lure.admin_port}",
+                        metadata={
+                            **inv_meta,
+                            "socket": {
+                                "proto": "tcp",
+                                "state": "LISTEN",
+                                "local": lure.admin_address,
+                                "peer": "0.0.0.0:*",
+                                "process": "reconcile-apid",
+                            },
+                        },
+                    ),
+                    DeceptionDirective(
+                        kind=DirectiveKind.INJECT_PROCESS,
+                        path="/usr/local/bin/reconcile-apid",
+                        content=f"/usr/local/bin/reconcile-apid --listen {lure.admin_address} --audit-dir {lure_dir}",
+                        medium="process",
+                        depth=seq,
+                        clue_kind=chosen.eac_id,
+                        reason=f"consistency_invariant:proc_{lure.admin_port}",
+                        metadata={
+                            **inv_meta,
+                            "process": {
+                                "user": svc,
+                                "command": f"/usr/local/bin/reconcile-apid --listen {lure.admin_address} --audit-dir {lure_dir}",
+                            },
+                        },
+                    ),
+                    DeceptionDirective(
+                        kind=DirectiveKind.INJECT_ENDPOINT,
+                        path=ep_url,
+                        medium="endpoint",
+                        depth=seq,
+                        clue_kind=chosen.eac_id,
+                        reason=f"consistency_invariant:endpoint_{lure.admin_port}",
+                        metadata={
+                            **inv_meta,
+                            "endpoint": {
+                                "url": ep_url,
+                                "require_auth": False,
+                                "status_code": 200,
+                                "is_false_truth": False,
+                                "payload": {
+                                    "service": f"{svc}-reconcile",
+                                    "environment": manifest.environment,
+                                    "status": "healthy",
+                                    "state": "sync_in_progress",
+                                    "audit_dir": lure_dir,
+                                },
+                            },
+                        },
+                    ),
+                ]
+            )
+
+        return directives

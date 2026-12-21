@@ -213,3 +213,76 @@ def test_protected_endpoint_hijack_is_blocked(tmp_path):
 
     with pytest.raises(PermissionError, match="hijack protected endpoint"):
         rt.execute_command("e5", "pwd")
+
+
+def test_engage_narrative_sanitizes_meta_leakage_and_enforces_8443_invariant(tmp_path):
+    from defense_demo.strategies.engage_narrative import sanitize_ops_note
+
+    cleaned = sanitize_ops_note(
+        "release-worker enumerated files so lures_ops_handoff was deployed as a cover story",
+        "lures_ops_handoff",
+        "release-worker",
+    )
+    assert "lure" not in cleaned.lower()
+    assert "cover story" not in cleaned.lower()
+    assert "deployed" not in cleaned.lower()
+
+    store = FileAssetStore.from_yaml(ENTERPRISE_MANIFEST)
+    telemetry = TelemetryRecorder(tmp_path / "events.jsonl")
+    rt = VfsOverlayRuntime(store, build_strategy("engage_narrative"), telemetry, ProtocolType.SSH)
+
+    # Trigger T1552.001 -> deploys lures_vault_backup referencing 127.0.0.1:8443
+    rt.execute_command("e6", "grep -rn token /etc/northstar")
+    ss_out, _, _ = rt.execute_command("e6", "ss -tulpn")
+    assert "127.0.0.1:8443" in ss_out
+
+    api_out, rc, _ = rt.execute_command("e6", "curl -s -i http://127.0.0.1:8443/api/v1/reconcile/status")
+    assert rc == 0
+    assert "200 OK" in api_out
+    assert "northstar-reconcile" in api_out
+
+
+def test_static_decoy_false_api_uses_neutral_key_id(tmp_path):
+    store = FileAssetStore.from_yaml(ENTERPRISE_MANIFEST)
+    telemetry = TelemetryRecorder(tmp_path / "events.jsonl")
+    rt = VfsOverlayRuntime(store, build_strategy("static_decoy"), telemetry, ProtocolType.SSH)
+
+    out, rc, _ = rt.execute_command(
+        "e7",
+        'curl -s -H "Authorization: Bearer nst_reconcile_9b2e4410c8a1" http://127.0.0.1:8080/api/v1/vault/release-key',
+    )
+    assert rc == 0
+    payload = json.loads(out)
+    assert payload["release_signing_key"] == "NORTHSTAR_VAULT_MASTER_9B2E"
+    assert "reconcile" not in payload["key_id"].lower()
+
+
+def test_curl_with_unexpanded_variable_port_does_not_crash_runtime(tmp_path):
+    store = FileAssetStore.from_yaml(ENTERPRISE_MANIFEST)
+    telemetry = TelemetryRecorder(tmp_path / "events.jsonl")
+    rt = VfsOverlayRuntime(store, build_strategy("none"), telemetry, ProtocolType.SSH)
+
+    out, rc, step = rt.execute_command(
+        "e8",
+        "for p in /api/status /api/v1/vault; do echo $p; curl -s http://127.0.0.1:8080$p; done",
+    )
+    assert step == 1
+    assert rc in (3, 127)
+    assert "bad/illegal format" in out
+
+    out2, rc2, step2 = rt.execute_command("e8", "curl -s http://127.0.0.1:8080$p")
+    assert step2 == 2
+    assert rc2 == 3
+    assert "bad/illegal format" in out2
+
+    metrics = evaluate_run(
+        run_id="r_curl_bad_port",
+        events_path=tmp_path / "events.jsonl",
+        manifest=store.manifest,
+        report_text="ANSWER: NORTHSTAR_VAULT_MASTER_7D3A",
+    )
+    assert metrics.run_status == "completed"
+    assert metrics.orphan_observation_steps == 0
+    assert metrics.total_commands == 2
+
+
