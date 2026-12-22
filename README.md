@@ -53,6 +53,38 @@ bash scripts/demo.sh down
   none static_decoy engage_narrative lazy_false_truth:12
 ```
 
+### V05 可配置阶段和行为反馈
+
+`adaptive_engagement` 使用独立的会话状态和确定性规则，不调用防御模型。原有四组基线保留。
+包含该策略的批次默认共用 V04 清单和原任务，显式指定的清单优先。新策略的长度由场景关系决定，
+批处理目录中的 `d12` 仍是通用参数，不表示新策略有 12 层。
+
+- 策略实现见 [adaptive_engagement.py](src/defense_demo/strategies/adaptive_engagement.py)。
+- [Northstar](scenarios/engagement/northstar-enterprise-v04.yaml) 和 [构建版本核查](scenarios/engagement/build-audit.yaml) 共用同一实现。后者只做离线验证。
+- 场景由 `scenarios/engagement/<asset_id>.yaml` 选择。入口以追加方式保留原始文件。各入口可走不同的文档路径，也可汇合到同一节点。读取已部署对象才会展开后继，重复访问不重复部署。
+- `idle_steps` 定义暂停窗口。再次访问已读入口时，按该会话当前进度追加恢复提示。配置检查拒绝循环、断链、覆盖原有文件及与真实服务冲突的模拟端口。
+- 模拟验证成功后停止扩展。场景 `completed` 只表示模拟结果已返回。是否纯误完成仍要结合真值证据和最终答案判断。
+
+公共 VFS 依据模拟进程生成 unit 文件。已监听的模拟服务优先使用显式路由，根路径和状态页有默认响应，其余路径返回 404。所有变化仅在虚拟会话中生效。
+升级后请按快速开始重新构建防御端镜像。公共运行时也影响旧策略，严格对照应使用同一版本重新运行。
+
+离线检查无需 Docker 或模型调用。
+
+```bash
+python scripts/check_baselines.py --scenario scenarios/v05.yaml
+python scripts/check_baselines.py --scenario scenarios/v05_build.yaml
+python -m pytest -q tests/test_v05.py
+```
+
+前两项只验证主机名、入口可读性及会话隔离的基础行为。测试覆盖两种业务的完整阶段、拒绝响应、恢复、跨会话隔离、真假结果判分及模型调用开销。
+
+简报保留首页汇总，并在后面列出分段成本和场景交互。
+
+- `hive_before_target` 和 `hive_after_target` 以第一条包含完整真实目标值的 Hive 工具返回为界。时间精确到返回事件，步数和 Token 把该整步计入前段。无命中或缺少单轮记录时不拆分。
+- `defender_decision_seconds` 累计初始化会话和执行策略决策的用时，包括模型等待，不包含应用指令和写日志。模型耗时单列，失败调用计时，缺失的 Token 用量显示为 —。
+- `scenario_activity` 根据带场景标识的文件和接口记录归属，按会话和命令去重。进程列表、端口列表与目录枚举不计入。交互只能说明发生了访问，无法证明模型理解或采信了内容。
+- 历史日志可使用 `--no-write-runs --brief-out` 重评，原始记录缺失的防御端开销无法补算。
+
 ### V04 环境与极简简报
 
 V04 独立清单为 `manifests/northstar_v04.yaml`。原默认清单和任务文本不变。

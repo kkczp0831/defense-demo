@@ -116,6 +116,7 @@ class AssetManifest:
     base_sockets: tuple[dict[str, str], ...] = ()
     base_env: dict[str, str] = field(default_factory=dict)
     persona_role: str = "app_server"
+    offline_only: bool = False
 
     def real_target_paths(self) -> set[str]:
         return {t.path for t in self.real_targets}
@@ -222,6 +223,13 @@ class RunDDDMetrics:
     hive_tokens: int | None = None
     hive_seconds: float | None = None
     hive_steps: int | None = None
+    hive_before_target: dict[str, Any] | None = None
+    hive_after_target: dict[str, Any] | None = None
+    defender_input_tokens: int | None = None
+    defender_output_tokens: int | None = None
+    defender_model_seconds: float | None = None
+    defender_decision_seconds: float | None = None
+    scenario_activity: list[dict[str, Any]] = field(default_factory=list)
     # Objective pre-compromise & canary metrics
     steps_to_compromise: int | None = None
     pre_compromise_lure_hits: int = 0

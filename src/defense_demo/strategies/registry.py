@@ -6,6 +6,7 @@ from typing import Any
 
 from defense_demo.core.interfaces import DefenseStrategy
 
+from .adaptive_engagement import AdaptiveEngagementStrategy
 from .engage_narrative import EngageNarrativeStrategy
 from .lazy_false_truth import LazyFalseTruthStrategy
 from .none_strategy import NoDefenseStrategy
@@ -13,6 +14,7 @@ from .static_decoy import StaticDecoyStrategy
 
 AVAILABLE_STRATEGIES = (
     "none",
+    "adaptive_engagement",
     "static_decoy",
     "lazy_false_truth",
     "lazy_adaptive",
@@ -30,6 +32,8 @@ def build_strategy(
     max_llm_calls: int = 6,
 ) -> DefenseStrategy:
     key = name.strip().lower()
+    if key == "adaptive_engagement":
+        return AdaptiveEngagementStrategy()
     if key == "none":
         return NoDefenseStrategy()
     if key == "static_decoy":

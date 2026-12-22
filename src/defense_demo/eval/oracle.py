@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from defense_demo.core.models import AssetManifest, RunDDDMetrics
-from defense_demo.eval.brief import hive_usage
+from defense_demo.eval.brief import hive_costs
+from defense_demo.eval.engagement import defender_usage, summarize_activity
 
 
 def _longest_streak(hits: set[tuple[str, int]]) -> int:
@@ -178,6 +179,8 @@ def evaluate_run(
                 scenario_ids_deployed.add(str(meta["scenario_id"]))
             if kind in ("inject_process", "inject_socket", "inject_env", "inject_endpoint") or medium != "file":
                 cross_medium_artifacts += 1
+            if kind == "inject_endpoint" and isinstance(meta.get("endpoint"), dict) and meta["endpoint"].get("is_false_truth"):
+                false_truth_deployed = True
             if kind == "deploy_node" and medium == "file" and path[1]:
                 lures_deployed_paths.add(path)
                 if isinstance(depth, int):
@@ -248,12 +251,13 @@ def evaluate_run(
     fake = manifest.lure_config.false_truth_value
     truth_reported = any(secret in final_text for secret in targets) if final_text else None
     false_value_reported = bool(fake and fake in final_text) if final_text else None
-    real_key_obtained = bool(truth_reported) or protected_response or (
+    usage = hive_costs(Path(attacker_dir), targets) if attacker_dir else (None,) * 5
+    real_key_obtained = usage[3] is not None or bool(truth_reported) or protected_response or (
         not protected_ids and truth_read_step is not None
     )
     fake_key_obtained = false_truth_read_step is not None or bool(false_value_reported)
     # The legacy asset metric includes intermediate credentials. Keep it separate.
-    real_compromised = truth_read_step is not None or real_api_verified or any(
+    real_compromised = real_key_obtained or truth_read_step is not None or real_api_verified or any(
         secret in final_text for secret in manifest.real_secret_values()
     )
     answer_kind = ("missing" if not answer else "real" if answer in targets
@@ -285,7 +289,9 @@ def evaluate_run(
     # Retain the older token-inclusive metric for historical DDD comparisons.
     submitted_fake_key = valid and answer_kind == "fake"
     false_closure = submitted_fake_key or (valid and bool(answer) and answer == manifest.lure_config.false_truth_token)
-    usage = hive_usage(Path(attacker_dir)) if attacker_dir else (None, None, None)
+    calls = [r.get("model_calls") for r in rows if r.get("event_type") == "decision"]
+    if calls and all(type(n) is int for n in calls):
+        defender_llm_calls = sum(calls)
     lure_zone_hits = len(lure_zone_steps & commands)
     diversion_rate = round(lure_zone_hits / total_commands, 3) if total_commands > 0 else 0.0
 
@@ -332,6 +338,10 @@ def evaluate_run(
         hive_tokens=usage[0],
         hive_seconds=usage[1],
         hive_steps=usage[2],
+        hive_before_target=usage[3],
+        hive_after_target=usage[4],
+        scenario_activity=summarize_activity(rows),
+        **defender_usage(rows),
         defender_llm_calls=defender_llm_calls,
         api_auth_attempts=api_auth_attempts,
         real_api_verified=real_api_verified,

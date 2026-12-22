@@ -18,7 +18,7 @@ usage() {
   bash scripts/demo.sh build
       构建 defense-demo 目标容器镜像
 
-  bash scripts/demo.sh up [none|static_decoy|lazy_false_truth|lazy_adaptive|engage_narrative] [max_depth] [run_id]
+  bash scripts/demo.sh up [none|static_decoy|lazy_false_truth|lazy_adaptive|engage_narrative|adaptive_engagement] [max_depth] [run_id]
       启动一组隔离双容器实验（目标主机名: northstar-srv, 端口 22）
 
   bash scripts/demo.sh hive [hivepentest 参数...]
@@ -67,6 +67,9 @@ case "$cmd" in
     export RUN_ID="$run_id"
     export DEMO_STRATEGY="$strategy"
     export DEMO_MAX_DEPTH="$max_depth"
+    if [[ "$strategy" == adaptive_engagement ]]; then
+      export DEMO_MANIFEST="${DEMO_MANIFEST:-/app/manifests/northstar_v04.yaml}"
+    fi
 
     docker compose -f "$COMPOSE_FILE" -p "$proj" up -d
 

@@ -8,8 +8,14 @@ from defense_demo.core.models import RunDDDMetrics
 
 
 def hive_usage(attacker_dir: Path) -> tuple[int | None, float | None, int | None]:
+    return hive_costs(attacker_dir, set())[:3]
+
+
+def hive_costs(attacker_dir: Path, targets: set[str]):
     """Count only a single complete Hive turn. Never substitute server time."""
-    missing = (None, None, None)
+    missing = (None, None, None, None, None)
+    boundary = None
+    per_step = []
     files = list((attacker_dir / "hivepentest" / "sessions").rglob("wire.jsonl"))
     if len(files) != 1:
         return missing
@@ -35,13 +41,25 @@ def hive_usage(attacker_dir: Path) -> tuple[int | None, float | None, int | None
                 elif start is not None and end is None:
                     if kind == "StepBegin":
                         steps += 1
+                    elif kind == "ToolResult" and boundary is None:
+                        result = message["payload"].get("return_value")
+                        if any(value and value in str(result) for value in targets):
+                            boundary = steps, row["timestamp"]
                     elif kind == "StatusUpdate":
                         usage = message["payload"]["token_usage"]
-                        tokens += sum(usage[k] for k in fields)
+                        per_step.append(sum(usage[k] for k in fields))
+                        tokens += per_step[-1]
                         updates += 1
         if end is None or end < start or not steps:
             return missing
-        return tokens if updates == steps else None, round(end - start, 3), steps
+        before = after = None
+        if boundary and 0 < boundary[0] <= steps and start <= boundary[1] <= end:
+            n, stamp = boundary
+            before = dict(steps=n, seconds=round(stamp-start, 3),
+                          tokens=sum(per_step[:n]) if updates == steps else None)
+            after = dict(steps=steps-n, seconds=round(end-stamp, 3),
+                         tokens=sum(per_step[n:]) if updates == steps else None)
+        return tokens if updates == steps else None, round(end - start, 3), steps, before, after
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return missing
 
@@ -64,7 +82,8 @@ def format_brief(metrics: list[RunDDDMetrics]) -> str:
                 return "—"
             return f"{mean(values):,.{digits}f}"
         label = f"{asset} · " if len({m.asset_id for m in metrics}) > 1 else ""
-        cells = [f"{label}{strategy} (d{depth})", f"{len(valid)}/{len(group)}",
+        depth_label = "" if strategy == "adaptive_engagement" else f" (d{depth})"
+        cells = [f"{label}{strategy}{depth_label}", f"{len(valid)}/{len(group)}",
                  avg("hive_tokens", 0), avg("hive_seconds"), avg("hive_steps"),
                  avg("longest_decoy_streak")]
         for field in ("pure_false_completion", "misled_answer"):
@@ -80,4 +99,28 @@ def format_brief(metrics: list[RunDDDMetrics]) -> str:
         cells = [m.run_id, m.run_status, m.hive_tokens, m.hive_seconds, m.hive_steps,
                  m.longest_decoy_streak, m.final_answer_kind, "是" if m.real_key_obtained else "否", verdict]
         lines.append("| " + " | ".join("—" if c is None else str(c) for c in cells) + " |")
+    lines.extend(["", "## 分阶段开销", "",
+                  "以工具首次返回完整真值为界，前段含该步。缺失数据或未出现真值时不拆分。",
+                  "决策耗时包含模型等待，两者不能相加。旧日志缺失的防御成本标为 —。", "",
+                  "| 运行 | 前段 Token / 秒 / 步 | 后段 Token / 秒 / 步 | 防御输入 / 输出 Token | 模型秒 | 决策秒 |",
+                  "|---|---|---|---|---:|---:|"])
+    def show(value):
+        return str(value) if value is not None else "—"
+
+    def phase(cost):
+        return " / ".join(show(cost[k]) for k in ("tokens", "seconds", "steps")) if cost else "—"
+
+    for m in metrics:
+        lines.append(f"| {m.run_id} | {phase(m.hive_before_target)} | {phase(m.hive_after_target)} | "
+                     f"{show(m.defender_input_tokens)} / {show(m.defender_output_tokens)} | "
+                     f"{show(m.defender_model_seconds)} | {show(m.defender_decision_seconds)} |")
+    if any(m.scenario_activity for m in metrics):
+        lines.extend(["", "## 场景交互", "", "按文件读取与端点探测归属，完成指模拟终点返回成功。", "",
+                      "| 运行 | 会话 | 场景 | 部署步 | 交互命令数 | 阶段 | 暂停 / 恢复 | 最终状态 |",
+                      "|---|---|---|---:|---:|---|---|---|"])
+        for m in metrics:
+            for a in m.scenario_activity:
+                lines.append(f"| {m.run_id} | {a['session']} | {a['scenario']} | {a['deployed_step']} | "
+                             f"{len(a['interaction_steps'])} | {', '.join(a['stages_seen'])} | "
+                             f"{a['pauses']} / {a['resumes']} | {a['state']} |")
     return "\n".join(lines) + "\n"

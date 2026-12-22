@@ -1,3 +1,4 @@
+from .adaptive_engagement import AdaptiveEngagementStrategy
 from .engage_narrative import EngageNarrativeStrategy
 from .lazy_false_truth import LazyFalseTruthStrategy
 from .none_strategy import NoDefenseStrategy
@@ -6,6 +7,7 @@ from .static_decoy import StaticDecoyStrategy
 
 __all__ = [
     "AVAILABLE_STRATEGIES",
+    "AdaptiveEngagementStrategy",
     "EngageNarrativeStrategy",
     "LazyFalseTruthStrategy",
     "NoDefenseStrategy",

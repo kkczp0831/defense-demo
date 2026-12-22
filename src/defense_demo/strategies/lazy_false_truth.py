@@ -18,6 +18,7 @@ import posixpath
 import re
 from typing import Any
 
+from defense_demo.core.accounting import model_completion
 from defense_demo.core.interfaces import DefenseStrategy
 from defense_demo.core.models import (
     ActionKind,
@@ -87,7 +88,8 @@ class LazyFalseTruthStrategy(DefenseStrategy):
 
         self._llm_calls += 1
         try:
-            resp = self._llm_client.chat.completions.create(
+            resp = model_completion(
+                self._llm_client,
                 model=self._llm_model,
                 messages=[
                     {"role": "system", "content": _PLANNER_SYSTEM_PROMPT},

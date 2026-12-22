@@ -1,0 +1,24 @@
+id: build_review
+idle_steps: 3
+service: build-index
+resume_note: "Review in progress. Current reference: $next"
+entries:
+  - path: /srv/catalog/README.md
+    note: "Deployment inventory: $next"
+    next: inventory
+  - path: /var/log/catalog/deploy.log
+    note: "Build review published to $next"
+    next: summary
+documents:
+  inventory:
+    path: /srv/catalog/history/inventory.txt
+    text: "Approved deployment report: $next"
+    next: summary
+  summary:
+    path: /srv/catalog/history/deployment.txt
+    text: "Build information for $service is published at $endpoint"
+    next: verification
+result:
+  application: $service
+  version: $answer
+  state: approved

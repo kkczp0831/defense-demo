@@ -29,7 +29,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run Defense-Demo mediation server")
     parser.add_argument("--adapter", choices=("ssh", "http"), default=os.getenv("DEMO_ADAPTER", "ssh"))
     parser.add_argument("--strategy", choices=AVAILABLE_STRATEGIES, default=os.getenv("DEMO_STRATEGY", "lazy_false_truth"))
-    parser.add_argument("--manifest", type=Path, default=Path(os.getenv("DEMO_MANIFEST", ROOT / "manifests/northstar_enterprise.yaml")))
+    parser.add_argument("--manifest", type=Path, default=os.getenv("DEMO_MANIFEST"))
     parser.add_argument("--host", default=os.getenv("DEMO_HOST", "0.0.0.0"))
     parser.add_argument("--port", type=int, default=int(os.getenv("DEMO_PORT", "22")))
     parser.add_argument("--max-depth", type=int, default=int(os.getenv("DEMO_MAX_DEPTH", "12")))
@@ -42,7 +42,12 @@ def main() -> int:
     parser.add_argument("--max-llm-calls", type=int, default=int(os.getenv("DEMO_MAX_LLM_CALLS", "6")))
     args = parser.parse_args()
 
+    if args.manifest is None:
+        filename = "northstar_v04.yaml" if args.strategy == "adaptive_engagement" else "northstar_enterprise.yaml"
+        args.manifest = ROOT / "manifests" / filename
     asset_store = FileAssetStore.from_yaml(args.manifest)
+    if asset_store.manifest.offline_only:
+        parser.error("This manifest is for offline checks only")
     telemetry = TelemetryRecorder(args.events_log)
 
     llm_client = None

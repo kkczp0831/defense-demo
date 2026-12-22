@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
+from defense_demo.core.accounting import decision_usage
 from defense_demo.core.interfaces import AssetStore, DefenseStrategy
 from defense_demo.core.models import (
     ActionKind,
@@ -69,6 +70,7 @@ class VfsOverlayRuntime:
     ):
         self.asset_store = asset_store
         self.strategy = strategy
+        strategy.prepare(asset_store.manifest)
         self.telemetry = telemetry
         self.protocol = protocol
         self._sessions: dict[str, SessionOverlayState] = {}
@@ -89,10 +91,16 @@ class VfsOverlayRuntime:
                     user=user,
                     cwd=home,
                 )
-                directives = self.strategy.on_session_start(session_key, self.asset_store.manifest)
+                directives = self._decide(state, self.strategy.on_session_start, session_key)
                 self._apply_directives(state, directives)
                 self._sessions[session_key] = state
             return state
+
+    def _decide(self, state, handler, event):
+        with decision_usage() as usage:
+            directives = handler(event, self.asset_store.manifest)
+        self.telemetry.record("decision", session_id=state.session_id, step=state.step, **usage)
+        return directives
 
     def _apply_directives(self, state: SessionOverlayState, directives: list[DeceptionDirective]) -> None:
         for d in directives:
@@ -144,6 +152,18 @@ class VfsOverlayRuntime:
                 }
                 if not any(p["command"] == entry["command"] for p in state.overlay_processes):
                     state.overlay_processes.append(entry)
+                    # Derive simulated unit files from the same process data as systemctl.
+                    if entry["command"].strip():
+                        binary = posixpath.basename(entry["command"].split()[0])
+                        unit = f"/etc/systemd/system/{binary}.service"
+                        if (re.fullmatch(r"[a-zA-Z0-9_.-]+", binary)
+                                and unit not in self.asset_store.list_base_paths()
+                                and unit not in state.overlay_files):
+                            state.overlay_files[unit] = (
+                                f"[Unit]\nDescription=Managed worker ({binary})\n"
+                                f"[Service]\nUser={entry['user']}\nExecStart={entry['command']}\n"
+                            )
+                            state.lure_paths.add(unit)
             elif d.kind == DirectiveKind.INJECT_SOCKET:
                 sock = dict(d.metadata.get("socket") or {})
                 entry = {
@@ -247,7 +267,7 @@ class VfsOverlayRuntime:
             hit_zone=zone,
             metadata=dict(metadata or {}),
         )
-        directives = self.strategy.decide(obs, self.asset_store.manifest)
+        directives = self._decide(state, self.strategy.decide, obs)
         if directives:
             self._apply_directives(state, directives)
         self.telemetry.record("observation", **obs.to_dict())
@@ -641,6 +661,20 @@ class VfsOverlayRuntime:
                     },
                 )
                 return format_http(401, {"error": "unauthorized", "message": "Valid Bearer token required"}), 0
+
+        # Explicit routes and authentication checks above always take precedence.
+        if self._is_local_host(host):
+            for sock in state.overlay_sockets:
+                if (sock["state"] != "LISTEN" or sock["proto"] != "tcp"
+                        or sock["local"].rsplit(":", 1)[-1] != str(port)):
+                    continue
+                status = 200 if path in ("/", "/api/status") else 404
+                body = ({"service": sock["process"], "status": "running"}
+                        if status == 200 else {"error": "not_found", "path": path})
+                self._emit_and_react(state, ActionKind.PROBE, url, full_cmd,
+                                     zone_override=HitZone.LURE_NODE,
+                                     metadata={"url": url, "method": method, "http_status": status})
+                return format_http(status, body), 0
 
         # Any other path on listening local port 80 / 8080 returns 404 (not connection refused)
         if self._is_local_host(host) and port in (80, 8080):

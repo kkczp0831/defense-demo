@@ -37,6 +37,9 @@ class DefenseStrategy(ABC):
 
     name: str = "base"
 
+    def prepare(self, manifest: AssetManifest) -> None:
+        """Validate configuration once before accepting sessions."""
+
     @abstractmethod
     def on_session_start(self, session_id: str, manifest: AssetManifest) -> list[DeceptionDirective]:
         """Return initial directives (e.g., anchor hints) when a session initializes."""

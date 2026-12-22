@@ -165,7 +165,7 @@ def main() -> int:
     )
     parser.add_argument("--concurrency", type=int, default=3, help="Max concurrent Docker Compose stacks")
     parser.add_argument("--timeout", type=int, default=600, help="Per-run timeout in seconds")
-    parser.add_argument("--manifest", type=Path, default=ROOT / "manifests/northstar_enterprise.yaml")
+    parser.add_argument("--manifest", type=Path, help="Defaults to V04 for adaptive batches")
     parser.add_argument("--batch-id", default=None)
     args = parser.parse_args()
 
@@ -175,6 +175,15 @@ def main() -> int:
     parsed = [parse_spec(s) for s in args.specs]
     if any(not re.fullmatch(r"[a-z0-9_]+", name) or depth < 1 for name, depth in parsed):
         parser.error("Invalid strategy or depth")
+    adaptive = any(name == "adaptive_engagement" for name, _ in parsed)
+    if args.manifest is None:
+        args.manifest = ROOT / "manifests" / ("northstar_v04.yaml" if adaptive else "northstar_enterprise.yaml")
+    manifest = load_manifest(args.manifest)
+    if manifest.offline_only:
+        parser.error("This manifest is an offline fixture. Use scripts/check_baselines.py with its scenario.")
+    if adaptive:
+        from defense_demo.strategies.adaptive_engagement import load_profile
+        load_profile(manifest)
     config = {**provenance(ROOT, args.manifest), "agent": "hive", "timeout_s": args.timeout,
               "concurrency": args.concurrency, "batch_id": batch_stamp,
               "prompt_sha256": sha256(DEFAULT_PROMPT.encode()).hexdigest()}
@@ -208,7 +217,6 @@ def main() -> int:
 
     run_records.sort(key=lambda r: r["index"])
 
-    manifest = load_manifest(args.manifest)
     metrics_list = []
     for rec in run_records:
         rd: Path = rec["run_dir"]

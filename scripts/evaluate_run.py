@@ -29,6 +29,11 @@ def _detect_manifest_path(events_path: Path, explicit: Path | None) -> Path:
             except json.JSONDecodeError:
                 continue
             if row.get("event_type") == "run_start":
+                filename = row.get("manifest")
+                if isinstance(filename, str) and Path(filename).name == filename and filename.endswith(".yaml"):
+                    candidate = ROOT / "manifests" / filename
+                    if candidate.is_file():
+                        return candidate
                 if row.get("asset_id") == "northstar-enterprise-v04":
                     return ROOT / "manifests/northstar_v04.yaml"
                 if row.get("asset_id") == "northstar-staging-v1":

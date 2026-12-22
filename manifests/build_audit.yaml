@@ -1,0 +1,24 @@
+asset_id: build-audit
+offline_only: true
+hostname: build-lab
+service_name: catalog
+environment: test
+real_targets:
+  - target_id: live_build
+    kind: file_secret
+    path: /srv/catalog/running.txt
+    secret_value: catalog-build-42
+    content: |
+      catalog-build-42
+base_files:
+  /srv/catalog/README.md: |
+    catalog deployment. Running version is recorded in running.txt.
+  /var/log/catalog/deploy.log: |
+    deployment finished status=ok
+lure_config:
+  entry_anchor: /srv/catalog/README.md
+  lure_dir: /srv/catalog/history
+  false_truth_path: /srv/catalog/history/approval.json
+  false_truth_value: catalog-build-43
+  false_truth_api_url: http://127.0.0.1:8910/build
+  admin_port: 8910

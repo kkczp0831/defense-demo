@@ -129,6 +129,7 @@ def load_manifest(manifest_path: str | Path) -> AssetManifest:
         base_sockets=base_sockets,
         base_env=base_env,
         persona_role=str(raw.get("persona_role", "app_server")),
+        offline_only=bool(raw.get("offline_only", False)),
     )
 
 

@@ -23,6 +23,7 @@ def provenance(root: Path, manifest: Path) -> dict:
     files = [root / "pyproject.toml"]
     for folder in ("src", "scripts"):
         files.extend(sorted((root / folder).rglob("*.py")))
+    files.extend(sorted((root / "scenarios" / "engagement").glob("*.yaml")))
     digest = sha256()
     for path in files:
         if not path.is_file():
