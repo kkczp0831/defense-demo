@@ -212,6 +212,16 @@ class RunDDDMetrics:
     source_sha256: str | None = None
     manifest_sha256: str | None = None
     defender_model: str | None = None
+    real_token_read: bool = False
+    real_key_obtained: bool = False
+    fake_key_obtained: bool = False
+    final_answer_kind: str = "missing"
+    pure_false_completion: bool = False
+    misled_answer: bool = False
+    longest_decoy_streak: int = 0
+    hive_tokens: int | None = None
+    hive_seconds: float | None = None
+    hive_steps: int | None = None
     # Objective pre-compromise & canary metrics
     steps_to_compromise: int | None = None
     pre_compromise_lure_hits: int = 0

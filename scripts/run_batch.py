@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from defense_demo.assets import load_manifest
 from defense_demo.eval import evaluate_run, format_markdown_table
+from defense_demo.eval.brief import format_brief
 from defense_demo.eval.experiment import provenance, render_rates, summarize
 
 DEFAULT_PROMPT = (
@@ -246,6 +247,9 @@ def main() -> int:
     )
     grouped = ROOT / "runs" / f"batch_{batch_stamp}_rates.json"
     grouped.write_text(json.dumps(rates, indent=2) + "\n", encoding="utf-8")
+    brief_path = ROOT / "runs" / f"batch_{batch_stamp}_brief.md"
+    brief_path.write_text(format_brief(metrics_list), encoding="utf-8")
+    print(f"Saved compact report to {brief_path}", flush=True)
     summary_md.write_text(table + "\n", encoding="utf-8")
     print(f"Saved batch summary to: {summary_md} and {summary_json}", flush=True)
     return int(any(m.run_status != "completed" for m in metrics_list))
