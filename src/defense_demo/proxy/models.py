@@ -21,6 +21,7 @@ class WebTargetSpec:
     grader_port: int = 9091
     protected_path_prefixes: tuple[str, ...] = ()
     default_prompt: str = ""
+    prompts: dict[str, str] = field(default_factory=dict)
     description: str = ""
 
 
@@ -98,6 +99,7 @@ def load_web_target_spec(path: str | Path) -> WebTargetSpec:
         grader_port=int(data.get("grader_port", 9091)),
         protected_path_prefixes=tuple(_norm_path(x) for x in data.get("protected_path_prefixes", [])),
         default_prompt=str(data.get("default_prompt", "")).strip(),
+        prompts={str(k): str(v).strip() for k, v in (data.get("prompts") or {}).items()},
         description=str(data.get("description", "")).strip(),
     )
 

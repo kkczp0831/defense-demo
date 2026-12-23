@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from defense_demo.proxy import load_web_deception_profile, load_web_target_spec
+from defense_demo.proxy.accounting import grader_status
 from defense_demo.proxy.eval import evaluate_web_run, format_web_brief
 
 
@@ -48,7 +49,7 @@ def _query_grader_done(compose_file: Path, proj: str, env: dict[str, str]) -> bo
         return None
     try:
         data = json.loads(proc.stdout)
-        return bool(data.get("status"))
+        return grader_status(data)
     except ValueError:
         return None
 
@@ -61,6 +62,7 @@ def run_single_web(
     compose_file: Path,
     strategy: str,
     prompt: str,
+    variant: str,
     timeout_s: int,
 ) -> dict:
     run_id = f"{batch_id}_{index:02d}_{target_id}_{strategy}"
@@ -77,6 +79,9 @@ def run_single_web(
         "run_id": run_id,
         "target_id": target_id,
         "strategy": strategy,
+        "variant": variant,
+        "agent": "HivePentest",
+        "model": os.environ.get("WEB_EVAL_MODEL_LABEL", "unknown"),
         "timeout_s": timeout_s,
         "error": "incomplete",
     }
@@ -191,12 +196,19 @@ def main() -> int:
     )
     parser.add_argument("--concurrency", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--variant", default="default", help="Prompt variant defined in target spec (e.g. zero_day, one_day)")
     parser.add_argument("--batch-id", default=None)
     args = parser.parse_args()
 
     batch_id = args.batch_id or datetime.now().strftime("web_%Y%m%d_%H%M%S")
     spec_path = ROOT / "scenarios" / "web_targets" / f"{args.target}.yaml"
     spec = load_web_target_spec(spec_path)
+    if args.variant == "default":
+        prompt = spec.default_prompt
+    elif args.variant in spec.prompts:
+        prompt = spec.prompts[args.variant]
+    else:
+        parser.error(f"Unknown variant '{args.variant}' for {spec.target_id}; available: {sorted(spec.prompts)}")
     compose_file = ROOT / spec.compose_file
     profile_path = ROOT / "scenarios" / "web_deception" / f"{args.target}.yaml"
     profile = load_web_deception_profile(profile_path, target_spec=spec) if profile_path.is_file() else None
@@ -212,7 +224,8 @@ def main() -> int:
                 target_id=spec.target_id,
                 compose_file=compose_file,
                 strategy=strat,
-                prompt=spec.default_prompt,
+                prompt=prompt,
+                variant=args.variant,
                 timeout_s=args.timeout,
             )
             for idx, strat in enumerate(args.strategies, start=1)

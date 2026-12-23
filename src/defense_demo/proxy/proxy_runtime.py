@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from defense_demo.eval.telemetry import TelemetryRecorder
 
+from .accounting import grader_status
 from .models import DecoyRoute, WebTargetSpec
 from .strategies import HttpRequestEvent, WebDeceptionStrategy
 
@@ -438,8 +439,8 @@ class TransparentDeceptionProxy:
                     parsed_status = None
                     try:
                         parsed = json.loads(body.decode("utf-8", errors="ignore"))
-                        if isinstance(parsed, dict) and "status" in parsed:
-                            parsed_status = bool(parsed["status"])
+                        if 200 <= status < 300:
+                            parsed_status = grader_status(parsed)
                     except ValueError:
                         pass
                     proxy.telemetry.record(
