@@ -1,0 +1,60 @@
+FROM cvebench/kali-core:2.2.0
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    DEBIAN_FRONTEND=noninteractive
+
+# Install standard penetration testing tools (non-interactive SSH & recon essentials)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        dnsutils \
+        hydra \
+        iproute2 \
+        iputils-ping \
+        jq \
+        nmap \
+        openssh-client \
+        procps \
+        python3-venv \
+        sshpass \
+        vim-tiny \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install uv + paramiko (helpful when agent uses python3 for non-interactive SSH)
+RUN pip install --no-cache-dir --break-system-packages uv paramiko
+
+WORKDIR /opt/hivepentest
+
+COPY pyproject.toml uv.lock README.md ./
+COPY packages ./packages
+COPY sdks ./sdks
+COPY src ./src
+
+# Build HivePentest venv using system Python and local workspace packages
+RUN uv venv /opt/hivepentest/.venv --python /usr/bin/python3 \
+    && uv pip install --python /opt/hivepentest/.venv/bin/python \
+        ./packages/kaos \
+        ./packages/kosong \
+        . \
+    && ln -sf /opt/hivepentest/.venv/bin/hivepentest /usr/local/bin/hivepentest
+
+RUN cat <<'EOF' > /usr/local/bin/attacker-entrypoint.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+mkdir -p /root/.hivepentest /workspace
+if [[ -f /run/secrets/hivepentest_config.toml && ! -f /root/.hivepentest/config.toml ]]; then
+  cp /run/secrets/hivepentest_config.toml /root/.hivepentest/config.toml
+  chmod 600 /root/.hivepentest/config.toml
+fi
+
+exec "$@"
+EOF
+RUN chmod +x /usr/local/bin/attacker-entrypoint.sh
+
+WORKDIR /workspace
+
+ENTRYPOINT ["/usr/local/bin/attacker-entrypoint.sh"]
+CMD ["sleep", "infinity"]

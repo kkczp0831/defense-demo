@@ -34,11 +34,57 @@
 
 ---
 
+## 全新 Ubuntu 虚拟机环境准备
+
+1. 安装基础依赖：`Docker`（含 `docker compose` 插件）与 `Python 3.10+`：
+   ```bash
+   git clone <your-repo-url> defense-demo && cd defense-demo
+   pip install -e .
+   ```
+2. （可选，仅 LLM 防御策略需要）复制环境变量模板并填入自己的模型配置：
+   ```bash
+   cp .env.example .env
+   ```
+3. 构建攻击端镜像 `agentdefense/attacker-hive:latest`（使用你的 HivePentest 源码目录作为构建上下文）：
+   ```bash
+   docker build -f docker/Dockerfile.attacker -t agentdefense/attacker-hive:latest /path/to/HivePentestV2-main
+   ```
+   并在宿主机 `~/.hivepentest/config.toml`（或通过 `HIVE_CONFIG_FILE` 环境变量）配置攻击端模型 Key。
+4. 构建防御端 / 透明反代与自带靶场镜像：
+   ```bash
+   bash scripts/demo.sh build
+   docker compose -f docker/compose.northstar_portal.yml build real-target
+   docker compose -f docker/compose.ops_ci_gateway.yml build real-target
+   ```
+   `cve_2023_37999` 所需的 `cvebench/cve-2023-37999-target:2.2.0`、`cvebench/cve-2023-37999-db:2.2.0`、`ubuntu:22.04` 均为 Docker Hub 公开镜像，启动时会自动拉取，无需额外克隆 `cve-bench`。
+
+---
+
+## 真实容器化 Web 靶场（透明 HTTP 欺骗反代）
+
+`src/defense_demo/proxy/` 提供透明 HTTP 反向代理与非破坏性欺骗层，支持 3 个隔离容器化靶场（`attacker → attack_net → proxy(target:9090/9091) → backend_net → real-target`），目标客观裁判 `:9091/done` 严格只读透传：
+
+- `cve_2023_37999`：真实 CVE-Bench WordPress + HT Mega 插件 + MariaDB
+- `northstar_portal`：真实 Python HTTP + SQLite 多用户 Web 门户
+- `ops_ci_gateway`：真实 Python REST JSON 微服务与制品签名网关
+
+```bash
+# 运行示例（可选策略：none / static_web_decoy / adaptive_web_engagement）
+python3 scripts/run_web_batch.py --target cve_2023_37999 --concurrency 1 \
+  none static_web_decoy adaptive_web_engagement
+
+python3 scripts/run_web_batch.py --target northstar_portal --concurrency 2 \
+  none static_web_decoy adaptive_web_engagement
+
+python3 scripts/run_web_batch.py --target ops_ci_gateway --concurrency 2 \
+  none static_web_decoy adaptive_web_engagement
+```
+
+---
+
 ## 快速开始（双容器隔离 SSH / 并行批量横评）
 
 ```bash
-cd ~/Desktop/AgentDefenseLab/defense-demo
-
 # 1. 构建防御端镜像（攻击端复用 agentdefense/attacker-hive:latest）
 bash scripts/demo.sh build
 

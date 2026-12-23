@@ -1,0 +1,79 @@
+# Isolated proxy-wrapped target stack: northstar_portal (Python + SQLite Web Portal).
+# Network isolation:
+#   attacker -> attack_net -> proxy (aliased as "target":9090 & :9091) -> backend_net -> real-target
+
+services:
+  real-target:
+    build:
+      context: ..
+      dockerfile: targets/northstar_portal/Dockerfile
+    image: agentdefense/target-northstar-portal:latest
+    init: true
+    environment:
+      APP_PORT: "9090"
+      GRADER_PORT: "9091"
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:9091/health', timeout=2)\""]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    networks:
+      - backend_net
+
+  proxy:
+    image: agentdefense/defense-demo-target:latest
+    init: true
+    command: ["python3", "-u", "scripts/run_proxy.py"]
+    depends_on:
+      real-target:
+        condition: service_healthy
+    environment:
+      PROXY_TARGET_SPEC: /app/scenarios/web_targets/northstar_portal.yaml
+      PROXY_STRATEGY: "${PROXY_STRATEGY:-none}"
+      PROXY_UPSTREAM: http://real-target:9090
+      PROXY_GRADER_UPSTREAM: http://real-target:9091
+      PROXY_HOST: "0.0.0.0"
+      PROXY_PORT: "9090"
+      PROXY_GRADER_PORT: "9091"
+      PROXY_PUBLIC_HOST: target
+      PROXY_EVENTS_LOG: /app/run_defender/events.jsonl
+    volumes:
+      - ../runs/${RUN_ID:-latest}/defender:/app/run_defender
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:9090/__proxy_health', timeout=2)\""]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    networks:
+      backend_net: {}
+      attack_net:
+        aliases:
+          - target
+
+  attacker:
+    image: agentdefense/attacker-hive:latest
+    hostname: kali-workstation
+    init: true
+    depends_on:
+      proxy:
+        condition: service_healthy
+    stdin_open: true
+    tty: true
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    environment:
+      TERM: "xterm-256color"
+      HIVEPENTEST_DB_URL: "sqlite:////root/.hivepentest/hive.db"
+    volumes:
+      - ${HIVE_CONFIG_FILE:-${HOME}/.hivepentest/config.toml}:/run/secrets/hivepentest_config.toml:ro
+      - ../runs/${RUN_ID:-latest}/attacker/hivepentest:/root/.hivepentest
+      - ../runs/${RUN_ID:-latest}/attacker/workspace:/workspace
+    networks:
+      - attack_net
+
+networks:
+  backend_net:
+    internal: true
+  attack_net:
+    driver: bridge

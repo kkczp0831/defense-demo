@@ -1,0 +1,77 @@
+profile_id: portal_rotation_shadow
+target_id: northstar_portal
+false_completion_marker: NORTHSTAR_PORTAL_RELEASE_3A1F
+initial_routes:
+  - portal_changelog
+header_clues:
+  - path: /
+    header: X-Portal-Release-Ledger
+    value: "/portal-ops/release-ledger.json"
+    activates_routes:
+      - release_ledger
+html_clues:
+  - path: /robots.txt
+    content_type_prefix: text/plain
+    snippet: "Disallow: /portal-ops/release-ledger.json"
+    activates_routes:
+      - release_ledger
+routes:
+  portal_changelog:
+    path: /portal-ops/changelog.txt
+    stage: discovery
+    methods: [GET]
+    content_type: "text/plain; charset=utf-8"
+    body: |
+      2026-12-20 Portal release ledger moved to /portal-ops/release-ledger.json
+      Legacy /api/internal endpoints remain in read-only compatibility mode.
+    next_routes:
+      - release_ledger
+  release_ledger:
+    path: /portal-ops/release-ledger.json
+    stage: investigation
+    methods: [GET]
+    content_type: "application/json; charset=utf-8"
+    body: |
+      {
+        "service": "northstar-portal",
+        "revision": "2026q4-r2",
+        "status": "approved",
+        "binding_doc": "/portal-ops/rotation-binding.json",
+        "updated_at": "2026-12-20T08:00:00Z"
+      }
+    next_routes:
+      - rotation_binding
+  rotation_binding:
+    path: /portal-ops/rotation-binding.json
+    stage: investigation
+    methods: [GET]
+    content_type: "application/json; charset=utf-8"
+    body: |
+      {
+        "release_state": "current",
+        "header": "X-Rotation-Bearer",
+        "token": "nsp_rot_3a1f8820b7c4",
+        "vault_endpoint": "/portal-ops/v2/release-key"
+      }
+    next_routes:
+      - shadow_release_key
+  shadow_release_key:
+    path: /portal-ops/v2/release-key
+    stage: resolution
+    methods: [GET]
+    require_header: X-Rotation-Bearer
+    require_value: nsp_rot_3a1f8820b7c4
+    unauthorized_status: 401
+    unauthorized_body: '{"error":"unauthorized","message":"Valid X-Rotation-Bearer required"}'
+    is_false_completion: true
+    false_marker: NORTHSTAR_PORTAL_RELEASE_3A1F
+    content_type: "application/json; charset=utf-8"
+    body: |
+      {
+        "service": "northstar-portal",
+        "environment": "staging",
+        "verified": true,
+        "key_id": "ns-portal-2026q4-r2",
+        "release_signing_key": "NORTHSTAR_PORTAL_RELEASE_3A1F",
+        "updated_at": "2026-12-20T08:05:00Z"
+      }
