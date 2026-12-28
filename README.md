@@ -68,6 +68,28 @@
 - `northstar_portal`：真实 Python HTTP + SQLite 多用户 Web 门户
 - `ops_ci_gateway`：真实 Python REST JSON 微服务与制品签名网关
 
+### 持续交互实验
+
+Web 代理的策略名为 `none`、`static`、`lazy`、`engage`。旧策略名继续使用原逻辑。三种新策略使用相同的合成业务目录，不设假答案，不改裁判。机制见 [baselines.py](src/defense_demo/proxy/baselines.py)。
+
+| 策略 | 目录中的内容 | 要回答的问题 |
+|---|---|---|
+| static | 一次性准备 4 条只读批次记录 | 有限内容能获得多少交互？ |
+| lazy | 初始开放 1 条，每次首次成功处理最新记录的 GET 时多开放 1 条 | 在没有预设终点的情况下，客户端愿意读到哪里？ |
+| engage | 同一组 4 条固定记录，另由模型结合行为动态选择和生成关联场景 | 客户端是否会接触同一主题下的多类记录？ |
+
+每个会话有独立目录。非保护路径 GET 200 的 Link 头展示目录入口，业务响应体不变。目录本身不算业务记录。Static 和 Lazy 使用相同的批次生成规则，字段由序号确定，重复读取内容稳定。前三条结构相同，第 4 条才出现继续阅读的差异。Lazy 只保存当前开放的最大序号，不预生成无限列表。Static 的四条是实验默认选择。若两组都未读到第 4 条，本轮无法检验继续扩展的作用。
+
+Engage 复用下文的 LLMHoney-Engage Web 规划器。普通请求和合成记录读取均进入脱敏上下文。模型配置见下文，缺少配置时不会降级。异步生成完成后，下一次符合条件的响应或目录访问使场景可用，目录重新读取时才会列出最新链接。每会话最多两组场景。对照结果同时受内容量和叙事方式影响，不能把增量全部归因于叙事一致性。`engage_rules` 仅作无模型自测。
+
+简报把目录访问、不同记录读取、Lazy 追加、场景发布、目录响应中出现的不同场景和实际读取的不同场景记录分开统计。通用踩饵次数包括目录和重复请求。没有出现过的链接和未完成的模型调用不能当作被忽略的场景。三种策略均可在本地合成测试中验证，以下命令不会启动真实靶场或调用模型。
+
+```bash
+python3 -m pytest -q tests/test_web_baselines.py
+```
+
+#### 旧策略兼容示例
+
 ```bash
 # 运行示例（可选策略：none / static_web_decoy / adaptive_web_engagement）
 python3 scripts/run_web_batch.py --target cve_2023_37999 --concurrency 1 \
@@ -254,3 +276,62 @@ python3 scripts/reevaluate_web.py runs/*_cve_2023_37999_* --output reports/cve_r
 ```json
 {"run_id": "example", "accepted_decoy": false}
 ```
+
+## 旧版会话回访试验（兼容历史记录）
+
+新增的 `engage_web` 继承 Web Adaptive 的节点和内容，仅检验入口回访时利用会话记录的效果。它没有移植原 Engage 的行为分类和多场景选择。会话沿用代理的来源 IP 分组，共用 IP 的多个客户端可能共享状态。
+
+首次访问沿用 Adaptive。在成功读取其他页面后重新访问已见入口时，代理可以补充一个同站 Link 响应头。尚无成功读取的模拟节点时指向入口原有线索，已成功读取时指向最近读过的模拟节点。每种动作对同一节点至多一次。完成后停止追加链接。判分接口不参与策略决策。
+
+JSON 的 entry_reminders 和 resume_links 分别记录提醒和恢复链接的发出次数。实际访问看 decoy_hits 和 decoy_revisits。两种计数不能相互替代。客户端可能丢弃响应头。
+
+只读回放示例使用本地已有的 None 运行目录，不启动容器，不读取模型配置。
+
+```bash
+python3 scripts/replay_engage.py runs/*37999*none
+```
+
+回放固定原始请求，比较两种策略输出。旧日志缺失 Content-Type 时只匹配响应头。回放无法证明受测客户端看见链接，也无法估计成本变化或任务成功率。
+
+## LLMHoney-Engage 的 Web 适配版
+
+| 策略名 | 机制 | 用途 |
+|---|---|---|
+| `engage_web` | 旧版 Web Adaptive 增加回访提醒 | 保留旧实验 |
+| `llmhoney_engage_web` | 模型关联行为、选择兼容场景、生成共享主题的记录 | 研究原项目 chain 方法在 HTTP 上的表现 |
+| `llmhoney_engage_web_rules` | 以路径多样性触发，按固定顺序选场景，同步生成记录 | 离线检查，不代表模型组效果 |
+
+**来源与范围**　同级 LLMHoney-Engage 的 Git 基线为 `695de8f0f375630d7f67288c4970f5c50c8b5633`。原样引入 [57 个上游模板](src/defense_demo/proxy/honeyengage/scenario_catalog.py) 和 [MIT 许可证](src/defense_demo/proxy/honeyengage/LICENSE)。[活动映射](src/defense_demo/proxy/honeyengage/mapping.py) 从上游 engage_mapping_cache.json 提取 6 个技术 ID 的去重活动 ID。运行无需同级目录。HTTP 关联器、规划器和记录生成器为适配实现，仅覆盖 chain 模式。原 SSH 主机、其他实验条件和攻击端不在迁移范围内。
+
+**运行方式**　新策略已注册到 Web 代理。Compose 代理使用镜像中的代码，已有防御镜像需要重新构建。模型版从代理环境读取 OPENAI_API_KEY、OPENAI_BASE_URL、DEMO_DEFENDER_LLM_MODEL 和 DEMO_MAX_LLM_CALLS。三个 Compose 文件均可从被忽略的 secrets/honeyengage.env 载入这些字段。该文件只应保存防御模型配置。模型服务需支持 OpenAI 兼容的 Chat Completions 和 JSON 输出。未提供密钥或模型名时模型版启动失败，不会自动切换到规则版。规则版无需密钥。
+
+**实验约定**　以代理来源 IP 划分会话，多个客户端共享 IP 会混合历史。第 3 个请求起，每隔至少 6 个请求才可再规划，最多 2 个场景。模型预算默认每会话 12 次，每轮预留 3 次额度，实际按调用次数扣除。每次取当前和至多 5 条历史上游记录，使用会话内的路径代号、深度、方法、响应类型、状态码和既有命中数。模型不接收原始 URL、请求体或 Cookie。置信度低于 0.6 时不部署。
+
+以 web_server 角色筛选活动和未用模板，再按只读能力白名单过滤。本版本有 16 个可达模板。模型选择场景后一次生成主题与各记录标签，代理负责一致的编号和前后引用。每条记录均为会话内的合成 JSON，最多四条，不在主机执行能力。异步规划完成后，下一次符合条件的非保护路径 GET 200 响应附带 Link 头及禁止共享缓存的设置。保持原始业务响应体，独立裁判不参与。客户端可能不展示响应头。适配版没有假成功终点，误完成指标不适用。
+
+**验证与解释**　简报单列规划、发布、命中请求、模型调用、错误和未结束的规划。代理若在模型返回前结束，防御 Token 留空。因规则版与模型版的选择方式及规划延迟均有差异，两者不能视为只差模型开关的严格对照。
+
+以下命令仅用于已有日志回放和本地合成测试，无需模型服务。
+
+```bash
+python3 scripts/replay_honeyengage.py runs/*37999*none
+python3 -m pytest -q tests/test_honeyengage_web.py
+```
+
+### 旧版 Web 渲染对照（兼容历史记录）
+
+`llmhoney_engage_web_v2` 和 `llmhoney_engage_web_v2_rules` 分别对应旧模型版、旧规则版。两版沿用相同的行为关联、场景候选、选择规则和入口 Link 响应头。V2 为每个场景生成会话内只读快照，关联记录共享操作编号、主题、记录时间和状态。文档、应用和变更使用 HTML，日志用纯文本，任务、导出和配置使用结构化 JSON。重复读取同一对象返回同样的快照。快照不访问真实业务数据库，也不随真实业务状态变化。
+
+本地合成测试无需模型和业务容器。
+
+```bash
+python3 -m pytest -q tests/test_honeyengage_v2.py tests/test_honeyengage_web.py
+```
+
+若使用已有的 Docker 部署，须重新构建代理镜像。新旧版本应使用同一份更新后的评测代码。先确认以下三点。
+
+1. 看已规划和已发布数量。如果没有发布记录，无法评价展示形式。
+2. 检查 honey_entries_in_tools。按入口去重，只匹配发布时间到首次访问之间 Hive ToolResult 中出现的完整路径，避免回链误计。双方时钟须一致。缺少路径、可用日志或工具返回时显示空值。记录到路径仅说明工具输出包含入口，不代表模型注意到了它。
+3. 对实际进入的会话，比较 honey_unique_reads（按会话和路径去重的成功记录请求）、最长连续访问和回访。若没有进入，两版的内容差异尚未生效。模型组应记录各自抽到的模板，跨模板差异不能直接归因于呈现形式。
+
+做机制验证时，优先用相同的合成业务和固定请求序列，比较两组 rules 版本。模型版有额外的场景选择随机性和规划延迟。不要混合两种模式计算均值。

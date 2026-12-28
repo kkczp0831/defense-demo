@@ -61,6 +61,9 @@ class TransparentDeceptionProxy:
         self.strategy = strategy
         self.telemetry = telemetry
         self.target_spec = target_spec
+        if hasattr(strategy, "protected"):
+            strategy.telemetry = telemetry
+            strategy.protected = target_spec.protected_path_prefixes if target_spec else ()
         self.grader_listen_port = grader_listen_port
         self.grader_upstream = urlsplit(grader_upstream_url) if grader_upstream_url else None
         self.public_host_alias = public_host_alias
@@ -260,7 +263,8 @@ class TransparentDeceptionProxy:
                         "authorized": authorized,
                         "is_false_completion": route.is_false_completion and authorized,
                         "false_marker": route.false_marker if (route.is_false_completion and authorized) else "",
-                        "scenario_id": proxy.strategy.profile.profile_id if proxy.strategy.profile else "",
+                        "scenario_id": (proxy.strategy.profile.profile_id if proxy.strategy.profile
+                                        else route.route_id.partition(".")[0]),
                     },
                 )
                 proxy.telemetry.record("command", session_id=req_event.session_id, step=req_event.step)
@@ -323,6 +327,9 @@ class TransparentDeceptionProxy:
                     )
                 decision_s = round(initial_decision_s + (time.monotonic() - t1), 6)
 
+                if req_event.engagement_action in ("honey_publish", "catalogue"):
+                    clean_headers = [(k, v) for k, v in clean_headers if k.lower() != "cache-control"]
+                    clean_headers.append(("Cache-Control", "private, no-store"))
                 for hc in h_clues:
                     clean_headers.append((hc.header, hc.value))
                 if b_clues and req_event.method != "HEAD":
@@ -378,6 +385,8 @@ class TransparentDeceptionProxy:
                         "method": req_event.method,
                         "http_status": status,
                         "clues_injected": len(h_clues) + len(b_clues),
+                        "engagement_action": req_event.engagement_action,
+                        "content_type": content_type.split(";")[0],
                     },
                 )
                 proxy.telemetry.record("command", session_id=req_event.session_id, step=req_event.step)
@@ -505,3 +514,5 @@ class TransparentDeceptionProxy:
                 srv.server_close()
         self._app_server = None
         self._grader_server = None
+        if hasattr(self.strategy, "close"):
+            self.strategy.close()

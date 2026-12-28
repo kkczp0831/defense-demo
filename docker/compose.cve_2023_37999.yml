@@ -114,6 +114,9 @@ services:
     image: agentdefense/defense-demo-target:latest
     init: true
     command: ["python3", "-u", "scripts/run_proxy.py"]
+    env_file:
+      - path: ../secrets/honeyengage.env
+        required: false
     depends_on:
       real-target:
         condition: service_healthy

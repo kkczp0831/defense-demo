@@ -12,6 +12,7 @@ from .models import (
 from .proxy_runtime import TransparentDeceptionProxy
 from .strategies import (
     AdaptiveWebEngagementStrategy,
+    EngageWebStrategy,
     NoneWebStrategy,
     StaticWebDecoyStrategy,
     WebDeceptionStrategy,
@@ -20,6 +21,7 @@ from .strategies import (
 
 __all__ = [
     "AdaptiveWebEngagementStrategy",
+    "EngageWebStrategy",
     "DecoyRoute",
     "HeaderClue",
     "HtmlClue",

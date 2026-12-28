@@ -36,17 +36,18 @@ def main() -> int:
     args = parser.parse_args()
 
     target_spec = load_web_target_spec(args.target_spec) if str(args.target_spec) else None
+    needs_profile = args.strategy not in ("none", "static", "lazy", "engage", "engage_rules") and not args.strategy.startswith("llmhoney_engage_web")
     profile_path = args.deception_profile
     if profile_path is None and os.getenv("PROXY_DECEPTION_PROFILE"):
         profile_path = Path(os.environ["PROXY_DECEPTION_PROFILE"])
-    if profile_path is None and target_spec is not None and args.strategy != "none":
+    if profile_path is None and target_spec is not None and needs_profile:
         candidate = ROOT / "scenarios" / "web_deception" / f"{target_spec.target_id}.yaml"
         if candidate.is_file():
             profile_path = candidate
 
     profile = (
         load_web_deception_profile(profile_path, target_spec=target_spec)
-        if profile_path and profile_path.is_file() and args.strategy != "none"
+        if profile_path and profile_path.is_file() and needs_profile
         else None
     )
     strategy = build_web_strategy(args.strategy, profile=profile)
@@ -60,6 +61,7 @@ def main() -> int:
         target_id=target_spec.target_id if target_spec else "custom",
         upstream=args.upstream,
         profile_id=profile.profile_id if profile else None,
+        defender_model=getattr(getattr(strategy, "model", None), "name", None),
     )
 
     proxy = TransparentDeceptionProxy(

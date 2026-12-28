@@ -9,6 +9,7 @@ WORKDIR /app
 RUN pip install --no-cache-dir --break-system-packages \
         paramiko \
         pyyaml \
+        "pydantic>=2" \
         openai \
         python-dotenv
 

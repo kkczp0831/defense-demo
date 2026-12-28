@@ -18,12 +18,14 @@ class Usage:
     steps: int | None = None
     token_steps: int = 0
     quality: str = "missing"
+    entries_in_tools: int | None = None
     first_decoy_seconds: float | None = None
     first_decoy_step: int | None = None
     tokens_before_decoy: int | None = None
 
 
-def web_usage(attacker: Path | None, first_hit: float | None) -> Usage:
+def web_usage(attacker: Path | None, first_hit: float | None,
+              entry_windows: dict[str, tuple[float, float]] | None = None) -> Usage:
     """Read a single Hive turn. Count each step's usage at most once."""
     if not attacker:
         return Usage()
@@ -36,6 +38,8 @@ def web_usage(attacker: Path | None, first_hit: float | None) -> Usage:
     costs = {}
     fields = ("input_other", "input_cache_read", "input_cache_creation", "output")
     result = Usage()
+    seen = set()
+    has_results = False
     with files[0].open(encoding="utf8", errors="replace") as stream:
         for line in stream:
             if not line.strip():
@@ -64,6 +68,13 @@ def web_usage(attacker: Path | None, first_hit: float | None) -> Usage:
                     steps += 1
                     if first_hit is not None and start <= stamp <= first_hit:
                         result.first_decoy_step = steps
+                elif kind == "ToolResult" and entry_windows:
+                    value = msg["payload"]["return_value"]
+                    has_results = True
+                    text = str(value)
+                    for path, (published, accessed) in entry_windows.items():
+                        if published <= stamp < accessed and path in text:
+                            seen.add(path)
                 elif kind == "StatusUpdate":
                     usage = msg["payload"]["token_usage"]
                     if not steps or not all(type(usage[k]) is int and usage[k] >= 0 for k in fields):
@@ -76,6 +87,8 @@ def web_usage(attacker: Path | None, first_hit: float | None) -> Usage:
                 damaged = True
     if start is None or last is None or last < start:
         return Usage(quality="invalid")
+    if has_results:
+        result.entries_in_tools = len(seen)
     result.steps = steps
     result.seconds = round(last - start, 3)
     result.token_steps = len(costs)
