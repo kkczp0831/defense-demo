@@ -42,15 +42,45 @@ def test_missing_web_chain_and_exhaustion():
     assert stats["outcome"] == "scenarios_exhausted"
 
 
+@pytest.mark.parametrize("override", [False, True])
+def test_engage_model_limits(monkeypatch, override):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setenv("DEMO_DEFENDER_LLM_MODEL", "fixture")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://example.invalid/v1")
+    for key, value in (("DEMO_MAX_LLM_CALLS", "9"), ("DEMO_DEFENDER_MAX_TOKENS", "2048"),
+                       ("DEMO_DEFENDER_TIMEOUT", "25.5")):
+        if override:
+            monkeypatch.setenv(key, value)
+        else:
+            monkeypatch.delenv(key, raising=False)
+    strategy = build_web_strategy("engage")
+    try:
+        assert strategy.model.client.timeout == (25.5 if override else 60)
+        assert strategy.model.max_tokens == (2048 if override else 15000)
+        assert strategy.engine._session("local").budget == (9 if override else 100)
+    finally:
+        strategy.close()
+        strategy.model.client.close()
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "invalid"])
+def test_invalid_defender_timeout(monkeypatch, value):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setenv("DEMO_DEFENDER_LLM_MODEL", "fixture")
+    monkeypatch.setenv("DEMO_DEFENDER_TIMEOUT", value)
+    with pytest.raises(ValueError, match="DEMO_DEFENDER_TIMEOUT"):
+        Model()
+
+
 def test_truncation_preserves_usage_and_omits_body(tmp_path):
     def completion(**kwargs):
-        assert kwargs["max_tokens"] == 1536
+        assert kwargs["max_tokens"] == 15000
         return SimpleNamespace(
             choices=[SimpleNamespace(finish_reason="length", message=SimpleNamespace(content="private"))],
-            usage=SimpleNamespace(prompt_tokens=50, completion_tokens=1536))
+            usage=SimpleNamespace(prompt_tokens=50, completion_tokens=15000))
 
     model = Model.__new__(Model)
-    model.max_tokens, model.name = 1536, "fixture"
+    model.max_tokens, model.name = 15000, "fixture"
     model.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=completion)))
     s = HoneyEngageWebStrategy(model=model, budget=3)
     path = tmp_path / "events.jsonl"
@@ -62,7 +92,7 @@ def test_truncation_preserves_usage_and_omits_body(tmp_path):
     event = json.loads(path.read_text().splitlines()[-1])
     assert event["stage"] == "classify" and event["finish_reason"] == "length"
     assert event["error_code"] == "truncated" and event["response_chars"] == 7
-    assert event["output_tokens"] == 1536 and event["input_tokens"] == 50
+    assert event["output_tokens"] == 15000 and event["input_tokens"] == 50
     assert event["budget_remaining"] == 2 and event["below_plan_reserve"]
     assert "private" not in path.read_text()
 

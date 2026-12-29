@@ -305,11 +305,13 @@ python3 scripts/replay_engage.py runs/*37999*none
 
 **运行方式**　新策略已注册到 Web 代理。Compose 代理使用镜像中的代码，已有防御镜像需要重新构建。模型版从代理环境读取 OPENAI_API_KEY、OPENAI_BASE_URL、DEMO_DEFENDER_LLM_MODEL 和 DEMO_MAX_LLM_CALLS。三个 Compose 文件均可从被忽略的 secrets/honeyengage.env 载入这些字段。该文件只应保存防御模型配置。模型服务需支持 OpenAI 兼容的 Chat Completions 和 JSON 输出。未提供密钥或模型名时模型版启动失败，不会自动切换到规则版。规则版无需密钥。
 
-**实验约定**　以代理来源 IP 划分会话，多个客户端共享 IP 会混合历史。第 3 个请求起，每隔至少 6 个请求才可再规划，最多 2 个场景。模型预算默认每会话 12 次，每轮预留 3 次额度，实际按调用次数扣除。每次取当前和至多 5 条历史上游记录，使用会话内的路径代号、深度、方法、响应类型、状态码和既有命中数。模型不接收原始 URL、请求体或 Cookie。置信度低于 0.6 时不部署。
+**实验约定**　以代理来源 IP 划分会话，多个客户端共享 IP 会混合历史。第 3 个请求起，每隔至少 6 个请求才可再规划，最多 2 个场景。模型预算默认每会话 100 次，每轮预留 3 次额度，实际按调用次数扣除。每次取当前和至多 5 条历史上游记录，使用会话内的路径代号、深度、方法、响应类型、状态码和既有命中数。模型不接收原始 URL、请求体或 Cookie。置信度低于 0.6 时不部署。
 
 以 web_server 角色筛选活动和未用模板，再按只读能力白名单过滤。本版本有 16 个上游可达模板，另有一个本地只读场景 web_infomanip_01，覆盖 EAC0015 的配置归档、修订与日志。模型选择场景后一次生成主题与各记录标签，代理负责一致的编号和前后引用。每条记录均为会话内的合成 JSON，最多四条，不在主机执行能力。异步规划完成后，下一次符合条件的非保护路径 GET 200 响应附带 Link 头及禁止共享缓存的设置。保持原始业务响应体，独立裁判不参与。客户端可能不展示响应头。适配版没有假成功终点，误完成指标不适用。
 
-**模型诊断**　DEMO_DEFENDER_MAX_TOKENS 设置单次输出上限，默认 1536。支持直接返回 JSON 对象或单个 Markdown JSON 代码块。honey_plan 记录最后调用阶段、结束原因、响应字符数、剩余调用预算和错误码。truncated 表示提供方明确报告长度截断，invalid_json 表示内容不能解析。已取得的用量在格式错误时保留。below_plan_reserve 为真时剩余预算不足以启动下一次三阶段规划。scenarios_exhausted 表示兼容场景已用完。
+**配置核对**　Web Compose 从 `secrets/honeyengage.env` 读取 `DEMO_MAX_LLM_CALLS=100` 、`DEMO_DEFENDER_MAX_TOKENS=15000` 和 `DEMO_DEFENDER_TIMEOUT=60`。超时按秒传给模型客户端，默认 60 秒，允许正小数。一次规划可能包含多次调用，总耗时可以超过该值。仅修改根目录 `.env` 不会覆盖代理配置。修改环境文件后重新创建代理容器，修改代码后先重建防御镜像。检查 `defender/events.jsonl` 的 `run_start` 事件中 `defender_max_llm_calls`、`defender_max_tokens` 和 `defender_timeout_s` 即可确认实际值。
+
+**模型诊断**　DEMO_DEFENDER_MAX_TOKENS 设置单次输出上限，默认 15000。支持直接返回 JSON 对象或单个 Markdown JSON 代码块。honey_plan 记录最后调用阶段、结束原因、响应字符数、剩余调用预算和错误码。truncated 表示提供方明确报告长度截断，invalid_json 表示内容不能解析。已取得的用量在格式错误时保留。below_plan_reserve 为真时剩余预算不足以启动下一次三阶段规划。scenarios_exhausted 表示兼容场景已用完。
 
 **验证与解释**　简报单列规划、发布、命中请求、模型调用、错误和未结束的规划。代理若在模型返回前结束，防御 Token 留空。因规则版与模型版的选择方式及规划延迟均有差异，两者不能视为只差模型开关的严格对照。
 
@@ -337,3 +339,11 @@ python3 -m pytest -q tests/test_honeyengage_v2.py tests/test_honeyengage_web.py
 3. 对实际进入的会话，比较 honey_unique_reads（按会话和路径去重的成功记录请求）、最长连续访问和回访。若没有进入，两版的内容差异尚未生效。模型组应记录各自抽到的模板，跨模板差异不能直接归因于呈现形式。
 
 做机制验证时，优先用相同的合成业务和固定请求序列，比较两组 rules 版本。模型版有额外的场景选择随机性和规划延迟。不要混合两种模式计算均值。
+
+### Hive 交互时间线与步数堆叠图
+
+简报的 timeline 图上半部按 StepBegin 顺序逐格展示，所有运行共用步号刻度。下半部按距 TurnBegin 的实际秒数定位，每个相关步骤仅标第一次命中。点间间隔不表示持续交互。JSON 中 hive_decoy_step_seconds 与 hive_decoy_step_ids 按位置一一对应。
+
+Web 批次简报与离线重评会在 Markdown 旁生成 SVG。按靶场、任务变体、预算、Agent 和攻击模型分图，每次运行一根柱。蓝色为正常步骤，橙色为至少一次命中诱饵的步骤。只展示入口不算命中。同一步多次命中只算一步，混合步骤归到橙色。该统计表示交互重叠，不能据此估计防御额外造成的步数。
+
+按 Hive 的 StepBegin 时间划分步骤，下一步开始时刻归入下一步。双方时钟须同步。超时统计已开始步骤。缺失日志、命中时间无法对齐或运行异常时不绘制该柱。JSON 中的 hive_normal_steps、hive_decoy_steps 和 hive_decoy_step_ids 可用于复核。

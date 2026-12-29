@@ -37,7 +37,7 @@ class HoneyEngageWebStrategy(WebDeceptionStrategy):
         if rules:
             self.name += "_rules"
         self.model = None if rules else (model if model is not None else Model())
-        self.limit = (int(os.getenv("DEMO_MAX_LLM_CALLS", "12")) if budget is None else budget)
+        self.limit = (int(os.getenv("DEMO_MAX_LLM_CALLS", "100")) if budget is None else budget)
         self.pool = None if rules else ThreadPoolExecutor(max_workers=1)
         self.lock = threading.RLock()
         self.telemetry = None

@@ -53,6 +53,8 @@ def main() -> int:
     strategy = build_web_strategy(args.strategy, profile=profile)
     telemetry = TelemetryRecorder(args.events_log)
     meta = provenance(ROOT, args.target_spec) if (target_spec and args.target_spec.is_file()) else {}
+    model = getattr(strategy, "model", None)
+    engine = getattr(strategy, "engine", strategy)
     telemetry.record(
         "run_start",
         **meta,
@@ -61,7 +63,10 @@ def main() -> int:
         target_id=target_spec.target_id if target_spec else "custom",
         upstream=args.upstream,
         profile_id=profile.profile_id if profile else None,
-        defender_model=getattr(getattr(strategy, "model", None), "name", None),
+        defender_model=getattr(model, "name", None),
+        defender_timeout_s=getattr(model, "timeout_s", None),
+        defender_max_tokens=getattr(model, "max_tokens", None),
+        defender_max_llm_calls=getattr(engine, "limit", None) if model is not None else None,
     )
 
     proxy = TransparentDeceptionProxy(

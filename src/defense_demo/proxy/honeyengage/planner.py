@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -94,10 +95,16 @@ class Model:
         self.name = os.getenv("DEMO_DEFENDER_LLM_MODEL")
         if not self.name or os.getenv("OPENAI_API_KEY", "") in ("", "your-api-key-here"):
             raise ValueError("llmhoney_engage_web requires defender model and API key")
-        self.max_tokens = int(os.getenv("DEMO_DEFENDER_MAX_TOKENS", "1536"))
+        self.max_tokens = int(os.getenv("DEMO_DEFENDER_MAX_TOKENS", "15000"))
         if self.max_tokens <= 0:
             raise ValueError("DEMO_DEFENDER_MAX_TOKENS must be positive")
-        self.client = OpenAI(max_retries=0, timeout=10)
+        try:
+            self.timeout_s = float(os.getenv("DEMO_DEFENDER_TIMEOUT", "60"))
+        except ValueError as exc:
+            raise ValueError("DEMO_DEFENDER_TIMEOUT must be a number in seconds") from exc
+        if not math.isfinite(self.timeout_s) or self.timeout_s <= 0:
+            raise ValueError("DEMO_DEFENDER_TIMEOUT must be finite and positive")
+        self.client = OpenAI(max_retries=0, timeout=self.timeout_s)
 
     def __call__(self, instruction, data, stats):
         response = self.client.chat.completions.create(

@@ -91,3 +91,33 @@ def test_ambiguous_trace(tmp_path):
     write_rows(path.parent.parent / "b/wire.jsonl", [])
     result = web_usage(tmp_path / "attacker", None)
     assert result.quality == "ambiguous" and result.tokens is None
+
+
+def test_hive_stacks_and_svg(tmp_path):
+    from xml.etree import ElementTree
+    from defense_demo.proxy.step_chart import write_web_brief
+
+    wire(tmp_path, end=True)
+    mixed = measure(tmp_path, [observation(1), observation(2, "lure_node"),
+                               observation(3, "lure_node")], timeout_s=600)
+    assert mixed.hive_decoy_step_ids == [2]
+    assert mixed.hive_decoy_step_seconds == [3.5]
+    assert (mixed.hive_normal_steps, mixed.hive_decoy_steps) == (1, 1)
+    baseline = measure(tmp_path, [observation(1)], timeout_s=1800)
+    assert (baseline.hive_normal_steps, baseline.hive_decoy_steps) == (2, 0)
+    event = observation(1, "lure_node")
+    event["timestamp"] = "1970-01-01T00:00:03+00:00"
+    assert measure(tmp_path, [event]).hive_decoy_step_ids == [2]
+    event["timestamp"] = "1970-01-01T00:00:07+00:00"
+    missing = measure(tmp_path, [event])
+    assert missing.hive_normal_steps is None and missing.hive_decoy_steps is None
+    result = write_web_brief([mixed, baseline, missing], tmp_path / "brief.md")
+    assert "不足以对齐" in result
+    for suffix in ("1", "2"):
+        timeline = tmp_path / f"brief_timeline_{suffix}.svg"
+        assert timeline.name in result
+        dots = ElementTree.parse(timeline).findall(".//{*}circle")
+        assert len(dots) == (1 if suffix == "1" else 0)
+        image = tmp_path / f"brief_steps_{suffix}.svg"
+        assert image.name in result
+        assert ElementTree.parse(image).getroot().tag.endswith("svg")

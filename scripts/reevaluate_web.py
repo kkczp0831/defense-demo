@@ -7,7 +7,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from defense_demo.proxy.eval import evaluate_web_run, format_web_brief
+from defense_demo.proxy.eval import evaluate_web_run
+from defense_demo.proxy.step_chart import write_web_brief
 
 
 def summarize(dirs, output):
@@ -27,7 +28,7 @@ def summarize(dirs, output):
     if not metrics:
         raise ValueError("No finished CVE runs")
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.with_suffix(".md").write_text(format_web_brief(metrics), encoding="utf8")
+    write_web_brief(metrics, output.with_suffix(".md"))
     output.with_suffix(".json").write_text(
         json.dumps([m.to_dict() for m in metrics], ensure_ascii=False, indent=2) + "\n", encoding="utf8"
     )

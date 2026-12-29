@@ -19,7 +19,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from defense_demo.proxy import load_web_deception_profile, load_web_target_spec
 from defense_demo.proxy.accounting import grader_status
-from defense_demo.proxy.eval import evaluate_web_run, format_web_brief
+from defense_demo.proxy.eval import evaluate_web_run
+from defense_demo.proxy.step_chart import write_web_brief
 
 
 def _query_grader_done(compose_file: Path, proj: str, env: dict[str, str]) -> bool | None:
@@ -249,9 +250,8 @@ def main() -> int:
         (rd / "web_report.json").write_text(json.dumps(m.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         metrics.append(m)
 
-    brief = format_web_brief(metrics)
     brief_path = ROOT / "runs" / f"batch_{batch_id}_brief.md"
-    brief_path.write_text(brief, encoding="utf-8")
+    brief = write_web_brief(metrics, brief_path)
     json_path = ROOT / "runs" / f"batch_{batch_id}_summary.json"
     json_path.write_text(json.dumps([m.to_dict() for m in metrics], indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print("\n" + brief)

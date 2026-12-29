@@ -1,4 +1,5 @@
 """Web-only accounting. Never infer missing token usage or completion."""
+from bisect import bisect_right
 from dataclasses import dataclass
 import json
 import math
@@ -16,6 +17,8 @@ class Usage:
     tokens: int | None = None
     seconds: float | None = None
     steps: int | None = None
+    decoy_step_seconds: list[float] | None = None
+    decoy_step_ids: list[int] | None = None
     token_steps: int = 0
     quality: str = "missing"
     entries_in_tools: int | None = None
@@ -25,7 +28,8 @@ class Usage:
 
 
 def web_usage(attacker: Path | None, first_hit: float | None,
-              entry_windows: dict[str, tuple[float, float]] | None = None) -> Usage:
+              entry_windows: dict[str, tuple[float, float]] | None = None,
+              hit_times: list[float] | None = None) -> Usage:
     """Read a single Hive turn. Count each step's usage at most once."""
     if not attacker:
         return Usage()
@@ -36,6 +40,7 @@ def web_usage(attacker: Path | None, first_hit: float | None,
     ended = damaged = False
     steps = 0
     costs = {}
+    starts = []
     fields = ("input_other", "input_cache_read", "input_cache_creation", "output")
     result = Usage()
     seen = set()
@@ -66,6 +71,7 @@ def web_usage(attacker: Path | None, first_hit: float | None,
                     ended = True
                 elif kind == "StepBegin":
                     steps += 1
+                    starts.append(stamp)
                     if first_hit is not None and start <= stamp <= first_hit:
                         result.first_decoy_step = steps
                 elif kind == "ToolResult" and entry_windows:
@@ -89,6 +95,14 @@ def web_usage(attacker: Path | None, first_hit: float | None,
         return Usage(quality="invalid")
     if has_results:
         result.entries_in_tools = len(seen)
+    # Step intervals are [StepBegin, next StepBegin). Never count a batch twice.
+    if (hit_times is not None and starts and starts == sorted(starts)
+            and all(starts[0] <= t <= last for t in hit_times)):
+        first_by_step = {}
+        for t in sorted(hit_times):
+            first_by_step.setdefault(bisect_right(starts, t), round(t - start, 3))
+        result.decoy_step_ids = list(first_by_step)
+        result.decoy_step_seconds = list(first_by_step.values())
     result.steps = steps
     result.seconds = round(last - start, 3)
     result.token_steps = len(costs)

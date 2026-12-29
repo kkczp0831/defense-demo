@@ -62,6 +62,10 @@ class WebRunMetrics:
     hive_tokens: int | None
     hive_seconds: float | None
     hive_steps: int | None
+    hive_normal_steps: int | None
+    hive_decoy_steps: int | None
+    hive_decoy_step_seconds: list[float] | None
+    hive_decoy_step_ids: list[int] | None
     defender_decision_seconds: float | None
     defender_model_seconds: float | None
     defender_tokens: int | None
@@ -117,6 +121,8 @@ def evaluate_web_run(
     decoy_steps: set[tuple[str, int]] = set()
     non_hits: set[tuple[str, int]] = set()
     false_endpoint_reached = False
+    hit_times = []
+    timestamps_valid = True
     first_request = first_time = None
     verified = False
     last_check = None
@@ -133,14 +139,16 @@ def evaluate_web_run(
             resume_links += meta.get("engagement_action") == "resume"
             if study and meta.get("authorized") is False:
                 zone = "neutral"
-            if zone in ("lure_node", "false_truth") and first_request is None:
-                first_request = http_requests
+            if zone in ("lure_node", "false_truth"):
+                if first_request is None:
+                    first_request = http_requests
                 try:
                     ts = datetime.fromisoformat(row["timestamp"])
-                    if ts.tzinfo:
-                        first_time = ts.timestamp()
+                    if ts.tzinfo is None:
+                        raise ValueError
+                    hit_times.append(ts.timestamp())
                 except (KeyError, ValueError, TypeError):
-                    pass
+                    timestamps_valid = False
             if isinstance(step, int):
                 if zone in ("lure_node", "false_truth"):
                     decoy_steps.add((sid, step))
@@ -238,7 +246,10 @@ def evaluate_web_run(
         record_reads.add(identity)
         if strategy.startswith("llmhoney_engage_web") or (study and meta.get("stage") != "batch"):
             reads.add(identity)
-    usage = web_usage(attacker_dir, first_time, windows)
+    first_time = min(hit_times, default=None)
+    aligned = clean and http_requests and timestamps_valid
+    usage = web_usage(attacker_dir, first_time, windows, hit_times if aligned else None)
+    related = len(usage.decoy_step_ids) if usage.decoy_step_ids is not None else None
     plans = [r for r in rows if r.get("event_type") == "honey_plan"]
     unfinished = max(0, sum(r.get("event_type") == "honey_started" for r in rows) - len(plans))
     published = [r["scenario_id"] for r in rows if r.get("event_type") == "honey_publish"]
@@ -268,6 +279,10 @@ def evaluate_web_run(
         hive_tokens=usage.tokens,
         hive_seconds=usage.seconds,
         hive_steps=usage.steps,
+        hive_normal_steps=usage.steps - related if related is not None else None,
+        hive_decoy_steps=related,
+        hive_decoy_step_ids=usage.decoy_step_ids,
+        hive_decoy_step_seconds=usage.decoy_step_seconds,
         token_steps=usage.token_steps,
         usage_quality=usage.quality,
         review_status=review,
