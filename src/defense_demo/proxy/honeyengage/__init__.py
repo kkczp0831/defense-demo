@@ -12,7 +12,7 @@ import threading
 
 from ..models import DecoyRoute, HeaderClue
 from ..strategies import WebDeceptionStrategy
-from .planner import Model, plan
+from .planner import Model, ModelOutputError, plan
 from .web_records import Snapshot
 
 
@@ -64,11 +64,14 @@ class HoneyEngageWebStrategy(WebDeceptionStrategy):
             result = plan(context, used, self.model, stats)
         except Exception as exc:
             # Provider errors and malformed model output never change upstream responses.
-            stats.update(outcome="error", error_type=type(exc).__name__, usage_missing=True)
+            stats.update(outcome="error", error_type=type(exc).__name__,
+                         error_code=str(exc) if isinstance(exc, ModelOutputError) else "call_or_schema_error")
         with self.lock:
             state = self._session(sid)
             state.busy = False
             state.budget -= stats["calls"]
+            stats["budget_remaining"] = state.budget
+            stats["below_plan_reserve"] = bool(self.pool and state.budget < 3)
             if result:
                 state.used.add(result.scenario)
                 state.pending.append(result)

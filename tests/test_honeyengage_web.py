@@ -168,6 +168,7 @@ def test_sdk_adapter_without_network(monkeypatch):
     stats = dict(input_tokens=0, output_tokens=0)
     try:
         assert model("Return JSON", {}, stats)["confidence"] == 0
-        assert stats == dict(input_tokens=3, output_tokens=2)
+        assert stats["input_tokens"] == 3 and stats["output_tokens"] == 2
+        assert stats["finish_reason"] == "stop" and stats["response_chars"] > 0
     finally:
         model.client.close()

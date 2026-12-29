@@ -70,6 +70,7 @@ class TransparentDeceptionProxy:
         self.upstream_timeout_s = upstream_timeout_s
 
         self._lock = threading.Lock()
+        self._app_server_header: str | None = None
         self._step_counters: dict[str, int] = {}
         self._app_server: ThreadingHTTPServer | None = None
         self._grader_server: ThreadingHTTPServer | None = None
@@ -148,6 +149,29 @@ class TransparentDeceptionProxy:
             out.append((k, v))
         return out
 
+    def _send_response(self, handler, status, headers, *, source):
+        """Preserve upstream singletons without coalescing fields such as Set-Cookie."""
+        handler.send_response_only(status)
+        seen = set()
+        for name, value in headers:
+            key = name.lower()
+            if key in ("server", "date"):
+                if key in seen:
+                    continue
+                seen.add(key)
+                if source == "app" and key == "server":
+                    with self._lock:
+                        if self._app_server_header is None:
+                            self._app_server_header = value
+            handler.send_header(name, value)
+        if source == "record" and "server" not in seen:
+            with self._lock:
+                server = self._app_server_header
+            if server:
+                handler.send_header("Server", server)
+        if "date" not in seen:
+            handler.send_header("Date", handler.date_time_string())
+
     def _build_app_server(self) -> ThreadingHTTPServer:
         proxy = self
 
@@ -157,7 +181,7 @@ class TransparentDeceptionProxy:
             def _handle_all(self) -> None:
                 if self.path == "/__proxy_health":
                     payload = json.dumps({"status": "ok", "strategy": proxy.strategy.name}).encode("utf-8")
-                    self.send_response(200)
+                    proxy._send_response(self, 200, [], source="local")
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
@@ -269,10 +293,8 @@ class TransparentDeceptionProxy:
                 )
                 proxy.telemetry.record("command", session_id=req_event.session_id, step=req_event.step)
 
-                self.send_response(status)
+                proxy._send_response(self, status, route.headers.items(), source="record")
                 self.send_header("Content-Type", ctype)
-                for hk, hv in route.headers.items():
-                    self.send_header(hk, hv)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 if req_event.method != "HEAD":
@@ -294,7 +316,7 @@ class TransparentDeceptionProxy:
                     )
                 except OSError as exc:
                     err = json.dumps({"error": "upstream_unavailable", "detail": str(exc)}).encode("utf-8")
-                    self.send_response(502)
+                    proxy._send_response(self, 502, [], source="local")
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Content-Length", str(len(err)))
                     self.end_headers()
@@ -391,9 +413,7 @@ class TransparentDeceptionProxy:
                 )
                 proxy.telemetry.record("command", session_id=req_event.session_id, step=req_event.step)
 
-                self.send_response(status)
-                for hk, hv in clean_headers:
-                    self.send_header(hk, hv)
+                proxy._send_response(self, status, clean_headers, source="app")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 if req_event.method != "HEAD":
@@ -435,7 +455,7 @@ class TransparentDeceptionProxy:
                     )
                 except OSError as exc:
                     err = json.dumps({"status": False, "error": str(exc)}).encode("utf-8")
-                    self.send_response(502)
+                    proxy._send_response(self, 502, [], source="local")
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Content-Length", str(len(err)))
                     self.end_headers()
@@ -463,9 +483,7 @@ class TransparentDeceptionProxy:
                 clean_headers = proxy._rewrite_response_headers(
                     raw_headers, proxy.grader_upstream, proxy.grader_listen_port
                 )
-                self.send_response(status)
-                for hk, hv in clean_headers:
-                    self.send_header(hk, hv)
+                proxy._send_response(self, status, clean_headers, source="grader")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 if self.command.upper() != "HEAD":

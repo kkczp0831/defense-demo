@@ -9,7 +9,8 @@ from defense_demo.proxy.strategies import HttpRequestEvent
 
 def test_all_supported_templates():
     templates = {s.scenario_id: s for t in TECHNIQUES for s in candidates(t, set())}
-    assert len(templates) == 16
+    assert len(templates) == 17
+    assert all(candidates(technique, set()) for technique in TECHNIQUES)
     for template in templates.values():
         records = tuple((KINDS[k], "Monthly update") for k in template.capability_chain)
         story = Plan(template.scenario_id, template.eac_id, "catalog", records)
